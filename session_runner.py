@@ -79,8 +79,19 @@ TEST_PARTICIPANT = "9999"
 TUTORIAL_SESSION = "0"
 TEST_SESSION_RE = re.compile(r"9(0[1-9]|[1-9][0-9])")   # 901-999
 TUTORIAL_LEVELS = ("full", "reminder", "off")
-VARIANT_KEYS = ("test", "tutorial_only") + tuple(f"tutorial_{level}" for level in TUTORIAL_LEVELS)
+# The heart signal HRD reads, picked on the start screen (only for a protocol with a step that has a
+# "signal_nonin" variant): ECG from the PLUX hub (the command as written) or the Nonin pulse oximeter (the
+# step's "signal_nonin" arguments added after the mode's, in every mode). Tutorials only preselects Nonin.
+HEART_SIGNALS = ("plux", "nonin")
+HEART_SIGNAL_LABELS = {"plux": "ECG (PLUX)", "nonin": "Pulse oximeter (Nonin)"}
+NONIN_VARIANT = "signal_nonin"
+NONIN_NOTE = "HRD reads the pulse from the Nonin finger clip."
+VARIANT_KEYS = ("test", "tutorial_only") + tuple(f"tutorial_{level}" for level in TUTORIAL_LEVELS) + (NONIN_VARIANT,)
 NO_SHORT_VERSION = "No short version: runs full length."
+# Tutorials only: physiology is recorded only when the RA ticks it (off by default); then nothing is sent to
+# the Physio Recorder and the device check does not need it. Other modes: as the protocol says.
+PHYSIO_TICK = "Record physiology (Physio Recorder)"
+PHYSIO_OFF_NOTE = "Physiology is not recorded (tutorials only): nothing is sent to the Physio Recorder."
 
 
 class ProtocolError(Exception):
@@ -599,10 +610,42 @@ def steps_for_mode(protocol, mode):
     return dict(protocol, steps=steps)
 
 
-def session_plan(protocol, fields, mode="real", choice=None):
+def uses_heart_signal(protocol):
+    """A step of the protocol has a "signal_nonin" variant: the start screen asks for the heart signal."""
+    return any(NONIN_VARIANT in (s.get("variants") or {}) for s in protocol["steps"])
+
+
+def heart_signal_for_mode(mode, picked=None):
+    """The heart signal the start screen shows: the RA's own pick once they have clicked one (it then stays,
+    whatever the mode), else the mode's default: Nonin in Tutorials only, ECG (PLUX) otherwise."""
+    if picked in HEART_SIGNALS:
+        return picked
+    return "nonin" if mode == "tutorial_only" else "plux"
+
+
+def physio_on(mode, record_physio):
+    """The runner talks to the Physio Recorder: always outside Tutorials only; there only when ticked."""
+    return mode != "tutorial_only" or bool(record_physio)
+
+
+def without_physio(protocol):
+    """The protocol with nothing for the Physio Recorder: no step (or after-program) recording, so no hand-off
+    and no recording requests, and no physio_recorder in the device check. Steps that had a recording keep
+    "physio_off": True (their screen says it is not recorded). The protocol given is not changed."""
+    steps = [dict(s, physio=None, physio_off=bool(s["physio"]),
+                  after=dict(s["after"], physio=None) if s.get("after") else s.get("after"))
+             for s in protocol["steps"]]
+    return dict(protocol, steps=steps, devices=[d for d in protocol["devices"] if d != "physio_recorder"])
+
+
+def session_plan(protocol, fields, mode="real", choice=None, heart_signal="plux", record_physio=False):
     """(protocol for this session, who, order line for the confirmation) from the start screen's fields
-    (initials, participant, session) in this mode: checked, counterbalanced, then the mode's steps. Raises
-    ValueError with what to fix."""
+    (initials, participant, session) in this mode: checked, counterbalanced, then the mode's steps.
+    heart_signal: the start screen's pick, kept as the plan's "heart_signal" (None when no step uses it).
+    record_physio: the Tutorials only tick; physiology off strips the plan of every recording (without_physio).
+    The plan's "physio" says which. Raises ValueError with what to fix."""
+    if heart_signal not in HEART_SIGNALS:
+        raise ValueError(f"unknown heart signal {heart_signal!r}")
     who, problems = validate_start(*fields, digits_only=protocol["participant_digits_only"], mode=mode)
     if problems:
         raise ValueError("\n".join(problems))
@@ -611,7 +654,11 @@ def session_plan(protocol, fields, mode="real", choice=None):
         order, reason = counterbalance_order(protocol["counterbalance"], who, choice)
         protocol = apply_counterbalance(protocol, order, reason)
         order_line = f"\nOrder: {order_text(protocol, order)} ({reason})"
-    return steps_for_mode(protocol, mode), who, order_line
+    plan = steps_for_mode(protocol, mode)
+    physio = physio_on(mode, record_physio)
+    if not physio:
+        plan = without_physio(plan)
+    return dict(plan, heart_signal=heart_signal if uses_heart_signal(plan) else None, physio=physio), who, order_line
 
 
 def tutorial_level(step, session):
@@ -622,19 +669,30 @@ def tutorial_level(step, session):
     return tutorial.get(str(session), tutorial["default"])
 
 
-def step_args(step, mode, session):
+def step_args(step, mode, session, signal="plux"):
     """The arguments added to the step's command in this mode: the "test" / "tutorial_only" variant, or in a
-    real session the variant of the step's tutorial level ("tutorial_<level>"). No such variant: nothing."""
+    real session the variant of the step's tutorial level ("tutorial_<level>"). No such variant: nothing.
+    signal "nonin" (the heart signal for HRD): then the step's "signal_nonin" variant, in any mode ("plux" or
+    None: the command as written)."""
+    if signal not in HEART_SIGNALS + (None,):
+        raise ValueError(f"unknown heart signal {signal!r}")
     variants = step.get("variants") or {}
     if mode == "real":
         level = tutorial_level(step, session)
-        return list(variants.get(f"tutorial_{level}", [])) if level else []
-    return list(variants.get(mode, []))
+        args = list(variants.get(f"tutorial_{level}", [])) if level else []
+    else:
+        args = list(variants.get(mode, []))
+    return args + (list(variants.get(NONIN_VARIANT, [])) if signal == "nonin" else [])
 
 
-def launch_args(step, mode, session, demo=False):
+def launch_args(step, mode, session, demo=False, signal="plux"):
     """What Start adds to the launch: step_args, or nothing in demo mode (Notepad gets no task arguments)."""
-    return [] if demo else step_args(step, mode, session)
+    return [] if demo else step_args(step, mode, session, signal)
+
+
+def heart_signal_note(step, signal):
+    """The step screen's line for a step that reads the Nonin (signal "nonin" and a "signal_nonin" variant)."""
+    return NONIN_NOTE if signal == "nonin" and NONIN_VARIANT in (step.get("variants") or {}) else None
 
 
 def mode_note(step, mode):
@@ -830,10 +888,14 @@ class Session:
                       for s in protocol["steps"]]
         self.txt_path, self.json_path = log_paths(protocol["log_dir"], who["participant"], who["session"],
                                                   self.started, demo)
+        signal = protocol.get("heart_signal")
         self.event("SESSION", None, f"protocol {protocol['name']} ({Path(protocol.get('file', '?')).name}); "
                    f"RA {who['initials']}, "
                    f"participant {who['participant']}, session {who['session']}; mode {mode}"
-                   + (f" ({MODE_TAGS[mode]})" if mode in MODE_TAGS else "") + ("; DEMO MODE" if demo else ""))
+                   + (f" ({MODE_TAGS[mode]})" if mode in MODE_TAGS else "")
+                   + (f"; heart signal {signal}" if signal else "") + ("; DEMO MODE" if demo else ""))
+        if not protocol.get("physio", True):
+            self.event("PHYSIO", None, "off (tutorials only)")
         cb = protocol.get("counterbalance_result")
         if cb:
             self.event("ORDER", None, f"counterbalanced ({cb['rule']}): {' then '.join(cb['order'])} "
@@ -1046,7 +1108,8 @@ class Session:
         return {"protocol": p["name"], "protocol_file": Path(p.get("file", "?")).name,
                 "order_status": p.get("order_status"), "counterbalance": p.get("counterbalance_result"),
                 "time_zero": self.time_zero.isoformat() if self.time_zero else None,
-                "demo": self.demo, "mode": self.mode, **self.who, "started": self.started.isoformat(),
+                "demo": self.demo, "mode": self.mode, "heart_signal": p.get("heart_signal"),
+                "physio": p.get("physio", True), **self.who, "started": self.started.isoformat(),
                 "ended": self.ended.isoformat() if self.ended else None, "end_reason": self.end_reason,
                 "devices": self.devices, "run_order": self.run_order(), "steps": self.steps, "events": self.events}
 
@@ -1123,7 +1186,10 @@ CONTROL_TEXT = {   # behind More... on a physio step
 
 def physio_note(step, who, demo=False):
     """One line on a physio step: what the Physio Recorder does. Demo mode: what it would do in a real session
-    (nothing is sent to it in demo mode). None for a step without physio."""
+    (nothing is sent to it in demo mode). Physiology off (tutorials only): says it is not recorded. None for a
+    step without physio."""
+    if step.get("physio_off"):
+        return PHYSIO_OFF_NOTE
     physio = step.get("physio")
     if not physio:
         return None
@@ -1474,12 +1540,16 @@ class App:
         self.protocol_var = tk.StringVar(value=self.args.protocol or (names[0] if len(names) == 1 else ""))
         self.vars = [tk.StringVar() for _ in range(3)]
         self.mode_var = tk.StringVar(value="real")
+        self.signal_var = tk.StringVar(value=heart_signal_for_mode("real"))
+        self.signal_picked = None    # the heart signal the RA clicked (then the mode no longer changes it)
+        self.physio_var = tk.BooleanVar(value=False)   # Tutorials only: record physiology (off by default)
         self.start_msg = None
         self.entries = []
-        rows = [("Protocol", None), ("Mode", "mode"), ("RA initials", self.vars[0]), ("Participant ID", self.vars[1]),
-                ("Session number", self.vars[2])]
+        rows = [("Protocol", None), ("Mode", "mode"), ("Heart signal for HRD", "signal"), ("RA initials", self.vars[0]),
+                ("Participant ID", self.vars[1]), ("Session number", self.vars[2])]
         for r, (text, var) in enumerate(rows):
-            tk.Label(form, text=text, font=BOLD).grid(row=r, column=0, sticky="w", padx=(0, 12), pady=6)
+            lab = tk.Label(form, text=text, font=BOLD)
+            lab.grid(row=r, column=0, sticky="w", padx=(0, 12), pady=6)
             if var is None:
                 w = ttk.Combobox(form, textvariable=self.protocol_var, values=names, font=BIG, width=18,
                                  state="readonly")
@@ -1488,6 +1558,14 @@ class App:
                 for mode in MODES:
                     tk.Radiobutton(w, text=MODE_LABELS[mode], variable=self.mode_var, value=mode, font=FONT,
                                    command=self.apply_mode).pack(side="left", padx=(0, 14))
+                # Tutorials only: the tick on the same row (apply_mode shows it)
+                self.physio_check = tk.Checkbutton(w, text=PHYSIO_TICK, variable=self.physio_var, font=FONT)
+            elif var == "signal":   # shown only for a protocol with a step that reads it (update_signal_row)
+                w = tk.Frame(form)
+                for signal in HEART_SIGNALS:
+                    tk.Radiobutton(w, text=HEART_SIGNAL_LABELS[signal], variable=self.signal_var, value=signal,
+                                   font=FONT, command=self.pick_signal).pack(side="left", padx=(0, 14))
+                self.signal_row = (lab, w)
             else:
                 w = tk.Entry(form, textvariable=var, font=BIG, width=20, disabledforeground="#333333")
                 self.entries.append(w)
@@ -1506,9 +1584,32 @@ class App:
         self.root.bind("<Return>", lambda e: self.start_next())
         self.protocol_var.trace_add("write", lambda *_: self.order_choice.set(-1))
         self.protocol_var.trace_add("write", lambda *_: self.apply_mode())   # test numbers come from its log_dir
+        self.protocol_var.trace_add("write", lambda *_: self.update_signal_row())
         for var in [self.protocol_var] + self.vars[1:]:
             var.trace_add("write", lambda *_: self.update_order_preview())
         self.update_order_preview()
+        self.update_signal_row()
+
+    def update_signal_row(self):
+        """The heart signal row: only for a protocol with a step that has a "signal_nonin" variant."""
+        name = self.protocol_var.get()
+        protocol = self.cached_protocol(name) if name else None
+        for w in self.signal_row:
+            if protocol and uses_heart_signal(protocol):
+                w.grid()
+            else:
+                w.grid_remove()
+
+    def pick_signal(self):
+        """The RA clicked a heart signal: it stays, whatever mode is picked next."""
+        self.signal_picked = self.signal_var.get()
+
+    def show_physio_tick(self, shown):
+        """The Record physiology tick, on the mode row: only in Tutorials only."""
+        if shown and not self.physio_check.winfo_ismapped():
+            self.physio_check.pack(side="left", padx=(6, 0))
+        elif not shown:
+            self.physio_check.pack_forget()
 
     def start_log_dir(self):
         """Where the picked protocol keeps its session logs (the test session numbers are counted there)."""
@@ -1519,7 +1620,8 @@ class App:
     def apply_mode(self):
         """The mode's fixed start screen fields: filled in and locked (Short test: participant 9999 and the
         next test session; Tutorials only: session 0); the others typed by the RA. A value a mode filled in is
-        cleared when another mode no longer fixes it; what the RA typed stays."""
+        cleared when another mode no longer fixes it; what the RA typed stays. The heart signal follows the mode
+        (heart_signal_for_mode) until the RA clicks one; the Record physiology tick shows in Tutorials only."""
         mode = self.mode_var.get()
         try:
             fixed = mode_fields(mode, self.start_log_dir())
@@ -1539,6 +1641,8 @@ class App:
                 entry.config(state="disabled")
         if self.start_msg is not None:
             self.start_msg.config(text=message)
+        self.signal_var.set(heart_signal_for_mode(mode, self.signal_picked))   # Tutorials only: Nonin
+        self.show_physio_tick(mode == "tutorial_only")
 
     def cached_protocol(self, name):
         if name not in self.proto_cache:
@@ -1595,11 +1699,16 @@ class App:
             self.apply_mode()   # the test session number counted again just before it is used
         try:
             protocol, who, order_line = session_plan(protocol, [v.get() for v in self.vars], mode,
-                                                     self.order_choice.get())
+                                                     self.order_choice.get(), self.signal_var.get(),
+                                                     self.physio_var.get())
         except ValueError as e:
             self.start_msg.config(text=str(e))
             return
         steps_line = f"\nSteps: {len(protocol['steps'])} (tutorials only)" if mode == "tutorial_only" else ""
+        if protocol["heart_signal"]:
+            steps_line += f"\nHeart signal for HRD: {HEART_SIGNAL_LABELS[protocol['heart_signal']]}"
+        if mode == "tutorial_only":
+            steps_line += f"\nPhysiology: {'recorded' if protocol['physio'] else 'not recorded'}"
         if not messagebox.askyesno("Check", f"Mode: {MODE_LABELS[mode]}\nProtocol: {protocol['name']}\n"
                                    f"RA: {who['initials']}\nParticipant: {who['participant']}\n"
                                    f"Session: {who['session']}{order_line}{steps_line}\n\n"
@@ -1761,7 +1870,11 @@ class App:
         note = mode_note(step, self.mode)
         if note:
             self.label(main, note, BOLD, fg=AMBER, wrap=wrap)
-        added = args_note(step_args(step, self.mode, self.session.who["session"]), demo=self.args.demo)
+        signal = self.protocol.get("heart_signal")
+        nonin = heart_signal_note(step, signal)
+        if nonin:
+            self.label(main, nonin, BOLD, fg=AT_FG, wrap=wrap)
+        added = args_note(step_args(step, self.mode, self.session.who["session"], signal), demo=self.args.demo)
         if added:
             self.label(main, added, SMALL, fg=GREY, wrap=wrap)
         then = after_note(step, demo=self.args.demo)
@@ -2151,7 +2264,8 @@ class App:
                 self.session.physio(sid, f"sent participant {self.session.who['participant']}, session "
                                          f"{self.session.who['session']}, recording {physio['recording']}")
         by_hand, proc = False, None
-        extra = launch_args(step, self.mode, self.session.who["session"], self.args.demo)
+        extra = launch_args(step, self.mode, self.session.who["session"], self.args.demo,
+                            self.protocol.get("heart_signal"))
         if step["launch"] is not None:
             try:
                 proc = start_launch(step["launch"], self.values(), extra)

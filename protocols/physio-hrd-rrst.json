@@ -34,7 +34,7 @@
         "cwd": "C:\\cannabodies\\cardioception"
       },
       "physio": {"recording": "HRD", "control": "task"},
-      "variants": {"test": ["--test-trials", "5"], "tutorial_only": ["--tutorial-only"], "tutorial_full": ["--tutorial", "full"], "tutorial_reminder": ["--tutorial", "reminder"], "tutorial_off": ["--tutorial", "off"]},
+      "variants": {"test": ["--test-trials", "5"], "tutorial_only": ["--tutorial-only"], "tutorial_full": ["--tutorial", "full"], "tutorial_reminder": ["--tutorial", "reminder"], "tutorial_off": ["--tutorial", "off"], "signal_nonin": ["--signal", "nonin"]},
       "tutorial": "reminder",
       "after": {
         "title": "Post-task ratings",

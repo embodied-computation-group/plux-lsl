@@ -148,7 +148,8 @@ class Entry:
 def fake_start_app(tmp_path, mode="real", protocol_name=""):
     """The start screen's mode logic without a window."""
     app = types.SimpleNamespace(mode_var=Var(mode), protocol_var=Var(protocol_name), vars=[Var(), Var(), Var()],
-                                entries=[Entry(), Entry(), Entry()], auto_filled={}, start_msg=None)
+                                entries=[Entry(), Entry(), Entry()], auto_filled={}, start_msg=None,
+                                signal_var=Var("plux"), signal_picked=None, show_physio_tick=lambda shown: None)
     app.cached_protocol = lambda name: None
     app.default_log_dir = tmp_path / "logs"
     for name in ("apply_mode", "start_log_dir"):
@@ -405,7 +406,7 @@ def test_check_lists_each_steps_variants(tmp_path, capsys):
 
 # ---- the shipped protocols
 
-SHIPPED_HRD = dict(HRD_VARIANTS)
+SHIPPED_HRD = dict(HRD_VARIANTS, signal_nonin=["--signal", "nonin"])
 SHIPPED_RRST = dict(RRST_VARIANTS)
 
 
