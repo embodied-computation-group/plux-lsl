@@ -34,7 +34,7 @@ def problems_of(raw, root):
 
 SHORTCUTS = {"hrd": "HRD (Heart Rate Discrimination).lnk", "rrst": "RRST (MATLAB).lnk",
              "effort": "Effort task (dynamometer).lnk"}
-ORDERS = {"physio-hrd-rrst": ["rest", "hrd", "rrst"], "rrst-only": ["rrst"]}   # Desktop-shortcut protocols
+ORDERS = {"physio-hrd-rrst": ["rest", "hrd", "rrst"], "rrst-only": ["rrst"]}
 FULL_BATTERY = ["tests", "samples-pre", "administration", "samples-10", "rest-vas", "pvt1", "effort", "samples-60", "hrd",
                 "samples-110", "rrst", "pvt2", "samples-155", "relaxation", "samples-175", "pvt3", "departure"]
 
@@ -47,10 +47,27 @@ def test_shipped_protocols_load_and_are_marked_provisional():
         assert "PROVISIONAL" in p["order_status"]
         assert p["log_dir"] == (sr.ROOT / "logs" / "session_runner").resolve()
         assert p["participant_digits_only"] is True   # every shipped protocol contains RRST
-    for name in ORDERS:   # still launched from the Desktop shortcuts, the RA types the values
-        for step in sr.load_protocol(name)["steps"]:
-            assert step["launch"] is None if step["id"] == "rest" else step["launch"] == {"open": SHORTCUTS[step["id"]]}
-            assert step["physio"] is None and step["kind"] == "task"
+
+
+def test_smaller_protocols_launch_like_the_full_battery():
+    """Same command lines as the full battery, values passed in, the Physio Recorder driven from the runner."""
+    full = {s["id"]: s for s in sr.load_protocol("full-battery")["steps"]}
+    for name in ORDERS:
+        p = sr.load_protocol(name)
+        assert p["language"] == "english"
+        for step in p["steps"]:
+            assert step["type_into_task"] == [] and step["kind"] == "task", (name, step["id"])
+            if step["id"] == "rest":
+                assert step["launch"] is None
+                assert step["physio"] == {"recording": "Rest - baseline", "control": "start", "wait_for_stream": None}
+            else:
+                assert step["launch"] == full[step["id"]]["launch"], (name, step["id"])
+                assert sr.passes_values(step)
+                assert step["physio"] == {"recording": step["id"].upper(), "control": "task", "wait_for_stream": None}
+    assert sr.load_protocol("rrst-only")["steps"][0]["launch"]["returns"] == "started"
+    assert sr.load_protocol("physio-hrd-rrst")["counterbalance"] == {"steps": ["hrd", "rrst"],
+                                                                      "rule": "participant_parity"}
+    assert sr.load_protocol("rrst-only")["counterbalance"] is None
 
 
 def test_shipped_protocols_name_no_site():
@@ -58,13 +75,6 @@ def test_shipped_protocols_name_no_site():
         text = path.read_text(encoding="utf-8").lower()
         for site in ("maastricht", "zurich", "boris", "aarhus", "site"):
             assert site not in text, (path.name, site)
-
-
-def test_rrst_box_shows_subject_id_session_and_language():
-    rrst = sr.load_protocol("rrst-only")["steps"][0]
-    typed = dict(rrst["type_into_task"])
-    assert (typed["RRST > subject ID"], typed["RRST > Session number"], typed["RRST > Language"]) == (
-        "{participant}", "{session}", "e")
 
 
 def test_valid_protocol_with_defaults(tmp_path):
@@ -409,13 +419,21 @@ def test_error_file_goes_to_the_log_folder(tmp_path):
 
 def test_check_command_without_and_with_the_shortcuts(capsys, tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    assert sr.main(["--check", "physio-hrd-rrst"]) == 1
+    steps = [{"id": "rest", "title": "Rest", "instructions": "Rest.", "launch": None}]
+    steps += [{"id": sid, "title": sid, "instructions": "Go.", "launch": {"open": SHORTCUTS[sid]}} for sid in ("hrd", "rrst")]
+    path = write(tmp_path, "shortcuts", {"name": "Shortcuts", "log_dir": str(tmp_path / "logs"), "steps": steps})
+    assert sr.main(["--check", str(path)]) == 1
     out = capsys.readouterr().out
     assert "TODO  hrd" in out and "TODO  rrst" in out and "ok    rest" in out
     (tmp_path / "Desktop").mkdir()
     for name in SHORTCUTS.values():
         (tmp_path / "Desktop" / name).write_text("x")
-    for protocol in ORDERS:
-        assert sr.main(["--check", protocol]) == 0
-        assert capsys.readouterr().out.rstrip().endswith("Everything is set up.")
+    assert sr.main(["--check", str(path)]) == 0
+    assert capsys.readouterr().out.rstrip().endswith("Everything is set up.")
     assert sr.main(["--check", "nosuch"]) == 2
+
+
+def test_check_lists_the_smaller_protocols_command_targets(capsys):
+    sr.main(["--check", "physio-hrd-rrst"])
+    out = capsys.readouterr().out
+    assert "hrd_launcher.py" in out and "Start-RRST.ps1" in out and "[Physio Recorder: Rest - baseline, start]" in out

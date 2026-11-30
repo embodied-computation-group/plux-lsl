@@ -11,12 +11,12 @@ Data: `plux-lsl\data\sub-<ID>\ses-<N>\sub-<ID>_ses-<N>_task-<recording>_physio.x
 ## Session Runner (the whole session, step by step)
 
 A second, small window that walks you through the session in the protocol's order and opens each task
-for you. You type the participant, session and your initials **once**, on its first screen: in the *Full
-battery* protocol every task gets them from the Session Runner (no ID dialog to fill in), and so does the
+for you. You type the participant, session and your initials **once**, on its first screen: in every
+protocol each task gets them from the Session Runner (no ID dialog to fill in), and so does the
 Physio Recorder (participant, session and the recording type for each step). The Session Runner does
 not record anything itself: keep the Physio Recorder open beside it. Tasks with their own triggers (HRD,
 RRST, effort task) start and stop the recording by themselves, as in the checklists below; for the steps
-without triggers (rest + body ratings, PVT) the Session Runner starts and stops it. The checklists below
+without triggers (rest, rest + body ratings, PVT) the Session Runner starts (and, for PVT, stops) it. The checklists below
 have the details for each task.
 
 Open **Session Runner** (desktop shortcut, or `windows\session_runner.bat`).
@@ -28,7 +28,7 @@ Open **Session Runner** (desktop shortcut, or `windows\session_runner.bat`).
    not `01`). The participant ID is **exactly 4 digits** (`0001` to `9999`, e.g. `0007`, never `7`)
    whenever the protocol includes RRST: RRST names its files with 4 digits, so every task must get the
    same 4-digit ID. Otherwise letters and digits, no dashes or spaces.
-3. In *Full battery*, the order of HRD and RRST is shown in blue under the fields as soon as the
+3. In *Full battery* and *Physio, HRD, RRST*, the order of HRD and RRST is shown in blue under the fields as soon as the
    participant ID is complete, e.g. *Order today: RRST first, then HRD (participant 0008 is even)*. (If the
    protocol says the RA picks the order, two buttons appear instead: pick one.)
 4. Click **Next**, check the summary (it includes the order), click **Yes**. A red line under the fields
@@ -105,8 +105,8 @@ LOG NOT SAVED*, write things down on paper and tell the researcher.
 One file per protocol in `protocols\`, named by content: `full-battery.json` (one visit: checklist steps
 for tests, blood samples, questionnaires and administration; rest + body ratings, PVT 1-3, effort task,
 HRD and RRST counterbalanced; every task launched with the values passed in), `physio-hrd-rrst.json`
-(rest, HRD, RRST) and `rrst-only.json` (both still open the tasks from the Desktop shortcuts, with the
-yellow "type this" box). Keys starting with `_` are notes and are ignored; any other unknown key is an
+(rest, then HRD and RRST counterbalanced) and `rrst-only.json` (one RRST step). All three launch the tasks
+with the same command lines and drive the Physio Recorder the same way; none has a yellow "type this" box. Keys starting with `_` are notes and are ignored; any other unknown key is an
 error (catches typos).
 
 The order of the objects in `steps` is the default order, and the protocol file is the only place it is
@@ -218,8 +218,8 @@ Session Runner* below). `"recording"` is one of the Physio Recorder's recording 
 
 The values are sent when a step with `physio` is shown (not yet finished) and again at Start, so the
 Physio Recorder already shows that step's recording while the RA does the tick boxes (for RRST its flow
-sensor connects then). `--demo` sends nothing. Protocols without `physio` (the two Desktop-shortcut
-protocols) never write to the Physio Recorder.
+sensor connects then). `--demo` sends nothing. A protocol without `physio` never writes to the Physio
+Recorder.
 
 **Adding a web task (internet shortcut on the Desktop).** A task that runs in the browser is opened from
 a `.url` file on the Desktop, exactly like the `.lnk` shortcuts:
