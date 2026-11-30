@@ -5,9 +5,10 @@ Start it from windows\\session_runner.bat [protocol], or:
     .venv\\Scripts\\python.exe session_runner.py --check full-battery   (no window: list what is not set up)
 
 Screens: start (RA initials, participant, session; the counterbalanced order) -> device check -> one screen
-per protocol step (instructions, tick boxes, Start opens the task with participant / session passed in,
-Done / Problem; a list of all steps on the left opens any of them, so the protocol's order is only the
-default) -> end summary. Checklist steps (kind "info": questionnaires, blood samples) have tick boxes and
+per protocol step (two lines of instructions, More... for the rest, tick boxes with Tick all, Start opens the
+task with participant / session passed in, Done / Problem; one blue primary button; Done opens the next
+unfinished step; a list of all steps on the left opens any of them, so the protocol's order is only the
+default) -> end summary. A pill at the top shows the Physio Recorder's state (simulated in --demo). Checklist steps (kind "info": questionnaires, blood samples) have tick boxes and
 Done only; one step can be the time zero (administration), after which every step's scheduled time shows.
 Steps with "physio" hand participant, session and the recording type to the Physio Recorder (handoff.py),
 and start / stop the recordings that have no task markers. Session log (text + JSON) per session in the

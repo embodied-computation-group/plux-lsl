@@ -34,53 +34,64 @@ Open **Session Runner** (desktop shortcut, or `windows\session_runner.bat`).
 4. Click **Next**, check the summary (it includes the order), click **Yes**. A red line under the fields
    says what to fix.
 
-From now on the participant, session and your initials are shown at the top of every screen.
+From now on the participant, session and your initials are shown at the top of every screen, with a
+coloured **Recorder** pill on the right (protocols with Physio Recorder steps): green *Recorder: has the
+values*, amber *picking up the values* or *needs you* (the line under the step says what to do), red
+*Recorder: not answering — is it open?* (open it from the desktop; type the values into it by hand if it
+still does not answer).
 
 **Screen 2: Device check.** One light per device the protocol needs:
 - **Physio Recorder is open**: open it from the desktop if red.
 - **RRST device (USB)** and **Flow sensor SensorBridge (USB)**: plug in the USB cable if red.
 
-Fix a red light, then **Check again**. **Continue** works only when all are green. If a device is
+Fix a red light, then **Check again**. **Continue** works only when all are green (it is then the blue
+button). If a device is
 really not needed today, **Continue anyway** asks for a one-line reason, which goes into the session log.
 
-**Screen 3, 4, ...: one screen per step** (e.g. *Step 2 of 4: HRD*).
-1. Read the instructions. Do what the tick boxes say and tick each one; **Start** stays grey until all
-   are ticked.
-2. A green box **Nothing to type** means the task gets the participant and session from here, and the
-   Physio Recorder gets participant, session and the recording type (its fields change by themselves,
-   and a blue line under them says *Filled in by the Session Runner*). A yellow box (protocols that open
-   tasks from desktop shortcuts) says **what to type into the task when it asks**: type exactly that.
-3. Click **Start**. The task opens. The Session Runner stays usable while the task runs. Under the
+**Screen 3, 4, ...: one screen per step.** The title is large; its time (e.g. *+60 min · about 11:22*,
+or *after effort*) is in the blue box on the right. The **blue button** is always the one to press next
+(Start, or Done).
+1. Read the one or two lines of instructions. **More…** under them opens a longer explanation (closed
+   by default).
+2. Do what the tick boxes say and tick each one, or **Tick all** once they are all done. **Start** stays
+   grey until every box is ticked; the last tick puts the keyboard focus on Start (or Done).
+3. A green box **Nothing to type** means the task gets the participant and session from here; its second
+   line says what the Physio Recorder does, e.g. *The Physio Recorder fills in 0007 / 1 / HRD and starts
+   recording when HRD starts* (its fields change by themselves, and a blue line under them says *Filled
+   in by the Session Runner*). A yellow box (a protocol that opens a task from a desktop shortcut) says
+   **what to type into the task when it asks**: type exactly that.
+4. Click **Start**. The task opens. The Session Runner stays usable while the task runs. Under the
    instructions it shows:
-   - *Task running* / *Task program closed (exit code 0)*. For RRST: *The launcher started the task*
-     (MATLAB then runs RRST in its own window).
+   - *Task running* / *Task closed (exit code 0)*. When the task program closes with exit code 0,
+     **Done** turns blue and gets the keyboard focus; it is still you who presses it. For RRST: *The
+     launcher started the task* (MATLAB then runs RRST in its own window; Done is blue, but press it only
+     when RRST has finished).
    - In red, with a message box: *The task did not start or ended with an ERROR* / *The launcher REFUSED to
      start the task* (exit code not 0), e.g. HRD refusing because this participant and session already has
      a folder, or RRST because the device is not plugged in. Read the task's own message, press
-     **Problem...**, fix it, then **Start again (repeat)**.
-   - *Physio Recorder: ...*: what the Physio Recorder is doing (green), *has not picked up the values yet*
-     (amber), or *no answer. Is it open?* (red: open it from the desktop; type the values into it by
-     hand if it still does not answer).
+     **Problem...**, fix it, then **Start again**.
+   - Under physio steps, the Physio Recorder's own line (what it is doing, or what it needs from you).
    - *Could not start the task* (or a red line on the screen saying the launch target is not set up):
      open the task from its desktop shortcut, then click **Yes**; the log notes it was opened by hand.
      Tell the researcher. A PVT step whose web address is not known yet says so in amber: open it by
-     hand if the researcher has told you how, otherwise **Skip step...**.
-4. When the task has finished and the Physio Recorder shows PASS, click **Done**: the next step opens.
-   The Session Runner never presses Done for you.
-   - Something went wrong: click **Problem...** and type one line. Then **Start again (repeat)** once it
-     is fixed (it asks first, and is logged as a repeat), or **Next step** to go on.
-   - Not doing this step today: **Skip step...** asks for a reason.
-   - **Back** goes to the previous step (to repeat it, for example).
-5. **All steps** (the list on the left) shows every step with its status: *not started*, *started*,
+     hand if the researcher has told you how, otherwise **Skip...**.
+5. When the task has finished and the Physio Recorder shows PASS, click **Done**: the next step that is
+   not finished yet opens (finished ones are passed over), or the end screen once every step is
+   finished. The Session Runner never presses Done or Start for you.
+   - Something went wrong: click **Problem...** and type one line. Then **Start again** once it is fixed
+     (it asks first, and is logged as a repeat), or **Next** to go on.
+   - Not doing this step today: **Skip...** asks for a reason, then moves on like Done.
+   - **Back** and **Next** move one step (to repeat one, for example).
+6. **All steps** (the list on the left) shows every step with its status: *not started*, *started*,
    *done*, *problem* or *skipped*; the step on screen is highlighted. Click any step to open it, in any
-   order (for example when today's order differs from the protocol's). **Next step** and **Done** still
-   go to the step below it in the list. Opening a step out of order is logged (`GOTO`). A long list
-   scrolls with the mouse wheel.
+   order (for example when today's order differs from the protocol's). Opening a step out of order is
+   logged (`GOTO`). A long list scrolls with the mouse wheel.
 
 **Checklist steps** (marked `[  ]` in the list: blood samples, questionnaires, tests, administration)
-open nothing: tick each item as it is done, then **Done** (there is no Start). Something missing:
-**Problem...** with a note. Each step shows its time, e.g. *+60 min* (minutes after administration) or
-*after effort*.
+open nothing: tick each item as it is done (or **Tick all**), then **Done** (there is no Start). In the
+full battery the questionnaires of each time point are one tick (*Questionnaires done (DEQ, CAES,
+STICSA)*: one Qualtrics battery); each blood tube has its own tick. Something missing: **Problem...**
+with a note.
 
 **Administration (time zero).** Press **Done** on *THC or placebo administration* right after the
 participant has finished. From then on the top line shows *Since administration 0:42 (at 10:22)*, and the
@@ -88,12 +99,16 @@ list shows the clock time of every step, e.g. *+60 min (11:22)*. It only shows t
 alarms.
 
 **Last screen: Session finished.** A table of every step: done, skipped or problem, attempts, times
-and notes, and the order the steps were started in. A step never opened shows *not started*. A red line
+and notes (and the order the steps were started in, when it was not the protocol's). A step never opened
+shows *not started*. A red line
 means some steps were not done: tell the researcher. **Close** when finished.
 
 Closing the window early asks first; the log so far is kept, and tasks that are running keep running.
-`DEMO MODE` at the top means nothing real is opened (every Start opens Notepad); never use it with a
-participant.
+**DEMO** at the top means nothing real is opened (every Start opens Notepad) and nothing is sent to the
+Physio Recorder; never use it with a participant. The demo still shows how the two work together: the
+Recorder pill is simulated (*Recorder (demo): has the values*, *recording HRD* while the task runs), and
+physio steps say what a real session does, e.g. *Real session: the Physio Recorder fills in 0007 / 1 /
+HRD and starts recording when HRD starts*.
 
 The session log (plain text and JSON) is in `plux-lsl\logs\session_runner\`, one pair per session:
 `session-runner_sub-<ID>_ses-<N>_<date>-<time>.txt` / `.json`. It lists every click with its time:
@@ -124,7 +139,8 @@ step from the step list.)
     {
       "id": "hrd",
       "title": "HRD (heart rate discrimination)",
-      "instructions": "In the Physio Recorder pick HRD, ... Then press Start here: HRD opens. ...",
+      "instructions": "Press Start: HRD opens. Type the values below when it asks.",
+      "more": "In the Physio Recorder pick HRD, click 1 Check signals and wait for green first.",
       "prompts": ["Physio Recorder: HRD picked, every channel title green"],
       "launch": {"open": "HRD (Heart Rate Discrimination).lnk"},
       "type_into_task": [["HRD > Participant (letters and digits)", "{participant}"],
@@ -147,6 +163,9 @@ step from the step list.)
 - `participant_digits_only`: `true` in every protocol with RRST; the start screen then accepts only a
   participant ID of exactly 4 digits (`0001` to `9999`). RRST reads the subject ID as a number and
   names its files `RRST_%04d`, so `1` and `0001` would not match the Physio Recorder's and HRD's files.
+- `instructions`: at most two short lines (200 characters, checked by the tests): what the RA does now.
+  Safety points (hub off the charger, tube in, flow arrow) are `prompts` (tick boxes), not prose.
+- `more` (optional): the longer explanation, behind **More…** on the step screen.
 - `type_into_task`: `[what the task asks, value]` pairs; `{participant}`, `{session}`, `{initials}` are
   replaced by what the RA entered. Only for values the task still asks for.
 - `log_dir`: relative to the plux-lsl folder (default `logs/session_runner`); never inside a `data` folder.
@@ -232,7 +251,7 @@ a `.url` file on the Desktop, exactly like the `.lnk` shortcuts:
    {
      "id": "webtask",
      "title": "Web task (browser)",
-     "instructions": "Press Start here: the task opens in the browser. Type the values below when it asks. Press Done when the task says it has finished.",
+     "instructions": "Press Start: the task opens in the browser. Type the values below when it asks. Press Done when it has finished.",
      "prompts": ["Participant seated in front of the laptop"],
      "launch": {"open": "Web task (browser).url"},
      "type_into_task": [["Web task > Participant", "{participant}"],
