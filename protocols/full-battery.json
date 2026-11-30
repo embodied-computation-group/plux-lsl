@@ -1,5 +1,5 @@
 {
-  "_note": "One visit (all three visits identical). Times are minutes from administration (the time-zero step); the two interoception tasks and PVT 2 follow the effort task (clock times to come). HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. Each place in the list keeps its \"at\" when the two swap. PVT launches are pending until the web address is known. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check full-battery",
+  "_note": "One visit (all three visits identical). Times are minutes from administration (the time-zero step); the two interoception tasks and PVT 2 follow the effort task (clock times to come). HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. Each place in the list keeps its \"at\" when the two swap. PVT launches are pending until the web address is known. The questionnaires at each time point are one Qualtrics battery, so they are one tick; each blood tube keeps its own tick. Instructions: at most two short lines (200 characters); longer explanations go into \"more\". Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check full-battery",
   "name": "Full battery",
   "order_status": "Counterbalance rule PROVISIONAL (participant_parity) - confirm with Micah",
   "log_dir": "logs/session_runner",
@@ -13,7 +13,7 @@
       "kind": "info",
       "at": "-60 min",
       "title": "Tests and cannula",
-      "instructions": "Before administration. Tick each one when it is done, then press Done.",
+      "instructions": "Before administration: do the tests and place the cannula.",
       "prompts": [
         "Drug, alcohol and pregnancy tests done",
         "Cannula in"
@@ -25,22 +25,13 @@
       "kind": "info",
       "at": "-60 min",
       "title": "Blood sample and questionnaires (before administration)",
-      "instructions": "Tick each blood sample and each questionnaire when it is done, then press Done. Something missing: Problem... with a note.",
+      "instructions": "Draw each tube, and have the participant do the questionnaire battery in Qualtrics.",
+      "more": "Something missing or not possible: press Problem... and write one line. The step can still be finished later.",
       "prompts": [
         "Blood: pharmacokinetics",
         "Blood: inflammatory cytokines",
         "Blood: metabolomics",
-        "DEQ",
-        "CAES",
-        "MCQ",
-        "STICSA",
-        "MIE",
-        "PHQ-9",
-        "GAD-7",
-        "PANAS",
-        "CFS",
-        "AES",
-        "BFI-10"
+        "Questionnaires done (DEQ, CAES, MCQ, STICSA, MIE, PHQ-9, GAD-7, PANAS, CFS, AES, BFI-10)"
       ],
       "launch": null
     },
@@ -50,7 +41,8 @@
       "at": "0 min",
       "time_zero": true,
       "title": "THC or placebo administration (vapour)",
-      "instructions": "Give the vapour as the study procedure says. Press Done right after the participant has finished: the clock for the rest of the visit starts then, and every step's time shows in the list on the left.",
+      "instructions": "Give the vapour as the study procedure says. Press Done as soon as the participant has finished.",
+      "more": "Done here is time zero: the clock for the rest of the visit starts. The top line then shows the time since administration, and the step list shows each step's clock time.",
       "prompts": [
         "Administration finished"
       ],
@@ -61,13 +53,12 @@
       "kind": "info",
       "at": "+10 min",
       "title": "Blood sample and questionnaires (+10)",
-      "instructions": "Tick each blood sample and each questionnaire when it is done, then press Done.",
+      "instructions": "Draw each tube, and have the participant do the questionnaires.",
+      "more": "Something missing or not possible: press Problem... and write one line. The step can still be finished later.",
       "prompts": [
         "Blood: pharmacokinetics",
         "Blood: metabolomics",
-        "DEQ",
-        "CAES",
-        "STICSA"
+        "Questionnaires done (DEQ, CAES, STICSA)"
       ],
       "launch": null
     },
@@ -75,11 +66,12 @@
       "id": "rest-vas",
       "at": "+10–15 min",
       "title": "Rest (5 min) + body ratings",
-      "instructions": "Click 1 Check signals in the Physio Recorder and wait until every channel title is green. Then press Start here: the body ratings app opens with participant and session filled in, and a few seconds later the Physio Recorder starts recording by itself. Click Start in the ratings app: the participant sees a fixation cross for 5 minutes, then answers six sliders. The recording stops by itself a few seconds after the ratings app closes. Press Done when the Physio Recorder's Last recording panel shows PASS.",
+      "instructions": "Press Start, then Start in the ratings app (5 min fixation cross, then six sliders). Press Done when the Physio Recorder shows PASS.",
+      "more": "The ratings app opens with participant and session filled in. The Physio Recorder starts recording as soon as the app is online, and stops a few seconds after the app closes.",
       "prompts": [
         "Hub off the charger and switched on",
         "Belt (port 1) and ECG electrodes (port 2) on the participant",
-        "Physio Recorder: 1 Check signals clicked, every channel title green"
+        "Physio Recorder: 1 Check signals, all channels green"
       ],
       "launch": {
         "command": ["C:\\cannabodies\\plux-lsl\\.venv\\Scripts\\pythonw.exe", "vas_ratings.py", "--participant", "{participant}", "--session", "{session}", "--set", "rest-body", "--rest-seconds", "300"],
@@ -91,9 +83,10 @@
       "id": "pvt1",
       "at": "+20 min",
       "title": "PVT (1)",
-      "instructions": "Press Start here: the PVT opens in the browser with participant and session in its address, and the Physio Recorder starts recording. Press Done when the PVT says it has finished: that also stops the recording.",
+      "instructions": "Press Start: the PVT opens in the browser and recording starts. Press Done when the PVT has finished: that stops the recording.",
+      "more": "The PVT gets participant and session in its web address.",
       "prompts": [
-        "Physio Recorder: 1 Check signals clicked, every channel title green"
+        "Physio Recorder: 1 Check signals, all channels green"
       ],
       "launch": {
         "open": "https://FILL IN/pvt?participant={participant}&session={session}",
@@ -105,10 +98,11 @@
       "id": "effort",
       "at": "+25 min",
       "title": "Effort task (Arm Specific Learning Task)",
-      "instructions": "Click 1 Check signals in the Physio Recorder and wait until every channel title is green. Then press Start here: the effort task opens with participant and session filled in (its first dialog is skipped). Recording starts by itself. Press Done when the task has finished and the Last recording panel shows PASS.",
+      "instructions": "Press Start: the effort task opens and records by itself. Press Done when it has finished and the Physio Recorder shows PASS.",
+      "more": "Participant and session are passed in, so the task's first dialog is skipped. The task's triggers start and stop the recording.",
       "prompts": [
         "Dynamometer connected",
-        "Physio Recorder: 1 Check signals clicked, every channel title green"
+        "Physio Recorder: 1 Check signals, all channels green"
       ],
       "launch": {
         "command": ["C:\\cannabodies\\effort-reward-dynamometer\\windows\\run_task.bat", "--participant", "{participant}", "--session", "{session}"],
@@ -121,14 +115,12 @@
       "kind": "info",
       "at": "+60 min",
       "title": "Blood sample and questionnaires (+60)",
-      "instructions": "Tick each blood sample and each questionnaire when it is done, then press Done.",
+      "instructions": "Draw each tube, and have the participant do the questionnaires.",
+      "more": "Something missing or not possible: press Problem... and write one line. The step can still be finished later.",
       "prompts": [
         "Blood: pharmacokinetics",
         "Blood: metabolomics",
-        "DEQ",
-        "CAES",
-        "MIE",
-        "PANAS"
+        "Questionnaires done (DEQ, CAES, MIE, PANAS)"
       ],
       "launch": null
     },
@@ -136,9 +128,10 @@
       "id": "hrd",
       "at": "after effort",
       "title": "HRD (heart rate discrimination)",
-      "instructions": "Click 1 Check signals in the Physio Recorder (it now shows HRD) and wait until every channel title is green. Then press Start here: HRD opens with participant and session filled in (no dialog). Recording starts by itself. Press Done when HRD has finished and the Physio Recorder's Last recording panel shows PASS. If HRD shows an error box (for example: this participant and session already has a folder), read it, press Problem... and tell the researcher.",
+      "instructions": "Press Start: HRD opens and records by itself. Press Done when HRD has finished and the Physio Recorder shows PASS.",
+      "more": "Participant and session are passed in (no dialog). If HRD shows an error box (for example: this participant and session already has a folder), read it, press Problem... and tell the researcher.",
       "prompts": [
-        "Physio Recorder: 1 Check signals clicked, every channel title green"
+        "Physio Recorder shows HRD: 1 Check signals, all channels green"
       ],
       "launch": {
         "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "hrd_launcher.py", "--participant", "{participant}", "--session", "{session}", "--signal", "plux", "--language", "{language}", "--response", "mouse"],
@@ -151,13 +144,12 @@
       "kind": "info",
       "at": "+110 min",
       "title": "Blood sample and questionnaires (+110)",
-      "instructions": "Tick each blood sample and each questionnaire when it is done, then press Done.",
+      "instructions": "Draw each tube, and have the participant do the questionnaires.",
+      "more": "Something missing or not possible: press Problem... and write one line. The step can still be finished later.",
       "prompts": [
         "Blood: pharmacokinetics",
         "Blood: metabolomics",
-        "DEQ",
-        "CAES",
-        "STICSA"
+        "Questionnaires done (DEQ, CAES, STICSA)"
       ],
       "launch": null
     },
@@ -165,12 +157,14 @@
       "id": "rrst",
       "at": "after task A",
       "title": "RRST (breathing resistance)",
-      "instructions": "Click 1 Check signals in the Physio Recorder (it now shows RRST) and wait for green; ask for one or two test breaths through the mouthpiece and check that the Flow trace shows them. Then press Start here: RRST opens in MATLAB with subject ID, session and language passed in (no questions to answer). Recording starts by itself and stops a few seconds after RRST finishes. Press Done when the Last recording panel shows PASS.",
+      "instructions": "Press Start: RRST opens in MATLAB and records by itself. Press Done when RRST has finished and the Physio Recorder shows PASS.",
+      "more": "Subject ID, session and language are passed in (no questions to answer). The recording stops a few seconds after RRST finishes.",
       "prompts": [
         "RRST device and SensorBridge plugged in",
         "Tube in, wedge parked",
         "Flow sensor arrow points toward the participant",
-        "Physio Recorder: signals green, test breaths seen in Flow"
+        "Physio Recorder shows RRST: 1 Check signals, all channels green",
+        "Test breaths (1-2) through the mouthpiece show in the Flow trace"
       ],
       "launch": {
         "command": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:\\cannabodies\\launchers\\Start-RRST.ps1", "-Participant", "{participant}", "-Session", "{session}", "-Language", "e"],
@@ -182,9 +176,10 @@
       "id": "pvt2",
       "at": "after task B",
       "title": "PVT (2)",
-      "instructions": "Press Start here: the PVT opens in the browser with participant and session in its address, and the Physio Recorder starts recording. Press Done when the PVT says it has finished: that also stops the recording.",
+      "instructions": "Press Start: the PVT opens in the browser and recording starts. Press Done when the PVT has finished: that stops the recording.",
+      "more": "The PVT gets participant and session in its web address.",
       "prompts": [
-        "Physio Recorder: 1 Check signals clicked, every channel title green"
+        "Physio Recorder: 1 Check signals, all channels green"
       ],
       "launch": {
         "open": "https://FILL IN/pvt?participant={participant}&session={session}",
@@ -197,12 +192,11 @@
       "kind": "info",
       "at": "+155 min",
       "title": "Blood sample and questionnaires (+155)",
-      "instructions": "Tick the blood sample and each questionnaire when it is done, then press Done.",
+      "instructions": "Draw the tube, and have the participant do the questionnaires.",
+      "more": "Something missing or not possible: press Problem... and write one line. The step can still be finished later.",
       "prompts": [
         "Blood: pharmacokinetics",
-        "DEQ",
-        "CAES",
-        "STICSA"
+        "Questionnaires done (DEQ, CAES, STICSA)"
       ],
       "launch": null
     },
@@ -220,15 +214,13 @@
       "kind": "info",
       "at": "+175 min",
       "title": "Blood sample and questionnaires (+175)",
-      "instructions": "Tick each blood sample and each questionnaire when it is done, then press Done.",
+      "instructions": "Draw each tube, and have the participant do the questionnaires. Tick Blinding when it is done.",
+      "more": "Something missing or not possible: press Problem... and write one line. The step can still be finished later.",
       "prompts": [
         "Blood: pharmacokinetics",
         "Blood: inflammatory cytokines",
-        "DEQ",
-        "CAES",
-        "MCQ",
-        "STICSA",
-        "Blinding"
+        "Questionnaires done (DEQ, CAES, MCQ, STICSA)",
+        "Blinding done"
       ],
       "launch": null
     },
@@ -236,9 +228,10 @@
       "id": "pvt3",
       "at": "+175 min",
       "title": "PVT (3)",
-      "instructions": "Press Start here: the PVT opens in the browser with participant and session in its address, and the Physio Recorder starts recording. Press Done when the PVT says it has finished: that also stops the recording.",
+      "instructions": "Press Start: the PVT opens in the browser and recording starts. Press Done when the PVT has finished: that stops the recording.",
+      "more": "The PVT gets participant and session in its web address.",
       "prompts": [
-        "Physio Recorder: 1 Check signals clicked, every channel title green"
+        "Physio Recorder: 1 Check signals, all channels green"
       ],
       "launch": {
         "open": "https://FILL IN/pvt?participant={participant}&session={session}",
@@ -250,7 +243,7 @@
       "id": "departure",
       "kind": "info",
       "title": "Departure",
-      "instructions": "Press Done when the participant has left. The next screen is the session summary.",
+      "instructions": "Press Done when the participant has left. The session summary comes next.",
       "prompts": [],
       "launch": null
     }

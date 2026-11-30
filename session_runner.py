@@ -52,8 +52,9 @@ PHYSIO_TITLE = "Physio Recorder"   # physio_app.py's window title
 
 NOT_STARTED, STARTED, DONE, PROBLEM, SKIPPED = "not started", "started", "done", "problem", "skipped"
 FINISHED = (DONE, PROBLEM, SKIPPED)   # the RA has dealt with the step (Next step is allowed)
-STEP_KEYS = {"id", "title", "instructions", "prompts", "launch", "type_into_task", "kind", "at", "time_zero",
+STEP_KEYS = {"id", "title", "instructions", "more", "prompts", "launch", "type_into_task", "kind", "at", "time_zero",
              "physio"}
+INSTRUCTIONS_MAX = 200   # characters: about two short lines on a 1366x768 screen; longer text goes into "more"
 TOP_KEYS = {"name", "order_status", "log_dir", "devices", "participant_digits_only", "steps", "language",
             "counterbalance"}
 LAUNCH_KEYS = {"open", "command", "cwd", "pending", "returns"}
@@ -173,6 +174,10 @@ def validate_protocol(raw, root=ROOT):
         for key in ("title", "instructions"):
             if not (isinstance(step.get(key), str) and step[key].strip()):
                 problems.append(f"{where}: \"{key}\" missing")
+        more = step.get("more", "")
+        if not isinstance(more, str):
+            problems.append(f"{where}: \"more\" must be a text (shown behind More... on the step screen)")
+            more = ""
         prompts = step.get("prompts", [])
         if not (isinstance(prompts, list) and all(isinstance(p, str) and p.strip() for p in prompts)):
             problems.append(f"{where}: \"prompts\" must be a list of texts")
@@ -225,7 +230,7 @@ def validate_protocol(raw, root=ROOT):
         if kind == "info" and (step.get("launch") is not None or physio is not None):
             problems.append(f"{where}: a \"kind\": \"info\" step opens nothing (launch null, no physio)")
         clean_steps.append({"id": sid, "title": step.get("title"), "instructions": step.get("instructions"),
-                            "prompts": prompts, "launch": step.get("launch"), "type_into_task": typed,
+                            "more": more.strip(), "prompts": prompts, "launch": step.get("launch"), "type_into_task": typed,
                             "kind": kind, "at": at.strip() if at else None, "time_zero": time_zero,
                             "physio": physio})
     if sum(s["time_zero"] for s in clean_steps) > 1:
@@ -803,6 +808,9 @@ GREEN, RED, GREY, AMBER = "#1a7f37", "#c62828", "#666666", "#b26a00"
 TYPE_BG = "#fff6cc"
 PASSED_BG = "#e6f4ea"   # the green "nothing to type" box
 CURRENT_BG = "#d6e4f5"
+LINK_FG = "#1a5fb4"
+MORE_BG = "#f1f3f6"     # the opened More... box
+MORE, LESS = "More…", "Less"
 STATUS_FG = {NOT_STARTED: "black", STARTED: AMBER, DONE: GREEN, PROBLEM: RED, SKIPPED: GREY}
 STEP_LIST_WIDTH = 250   # the step list on the left of every step screen (fits a 1366x768 laptop)
 LEVEL_FG = {"ok": GREEN, "wait": AMBER, "bad": RED}
@@ -1115,6 +1123,8 @@ class App:
         tk.Label(title_row, text=step["title"], font=BIG, anchor="w", justify="left", wraplength=wrap - 200).pack(
             side="left", fill="x")
         self.label(main, step["instructions"], wrap=wrap)
+        if step["more"]:
+            self.more_toggle(main, step["more"], wrap)
         ticks = self.ticks.setdefault(step["id"], [tk.BooleanVar() for _ in step["prompts"]])
         if step["prompts"]:
             self.label(main, "Tick each one, then press Done:" if info else "Tick each one before you press Start:",
@@ -1165,6 +1175,28 @@ class App:
             # signals with the right recording, e.g. the flow sensor for RRST); only when it changed
             self.link.values(step["id"], step["title"], step["physio"]["recording"])
         self.update_step_buttons()
+
+    def more_toggle(self, parent, text, wrap):
+        """More... under the instructions: the step's longer explanation, collapsed until it is clicked."""
+        tk = self.tk
+        holder = tk.Frame(parent)
+        holder.pack(fill="x", anchor="w")
+        link = tk.Label(holder, text=MORE, font=SMALL_BOLD, fg=LINK_FG, cursor="hand2", anchor="w")
+        link.pack(anchor="w")
+        box = tk.Label(holder, text=text, font=SMALL, fg="#333333", bg=MORE_BG, anchor="w", justify="left",
+                       wraplength=wrap - 30, padx=10, pady=6)
+
+        def toggle(_event=None):
+            if box.winfo_ismapped():
+                box.pack_forget()
+                link.config(text=MORE)
+            else:
+                box.pack(fill="x", anchor="w", pady=(2, 4))
+                link.config(text=LESS)
+
+        link.bind("<Button-1>", toggle)
+        self.more_link, self.more_box = link, box
+        return link
 
     def passed_lines(self, step):
         """The green box: what this step hands over by itself, so the RA types nothing."""

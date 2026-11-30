@@ -1,5 +1,5 @@
 {
-  "_note": "RRST only is PROVISIONAL until Micah confirms. RRST gets participant, session and language from the Session Runner (no questions to answer), and the Physio Recorder gets participant, session and the recording type. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check rrst-only",
+  "_note": "RRST only is PROVISIONAL until Micah confirms. RRST gets participant, session and language from the Session Runner (no questions to answer), and the Physio Recorder gets participant, session and the recording type. Instructions: at most two short lines (200 characters); longer explanations go into \"more\". Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check rrst-only",
   "name": "RRST only",
   "order_status": "Step order PROVISIONAL - confirm with Micah",
   "log_dir": "logs/session_runner",
@@ -10,12 +10,14 @@
     {
       "id": "rrst",
       "title": "RRST (breathing resistance)",
-      "instructions": "Click 1 Check signals in the Physio Recorder (it now shows RRST) and wait for green; ask for one or two test breaths through the mouthpiece and check that the Flow trace shows them. Then press Start here: RRST opens in MATLAB with subject ID, session and language passed in (no questions to answer). Recording starts by itself and stops a few seconds after RRST finishes. Press Done when the Last recording panel shows PASS.",
+      "instructions": "Press Start: RRST opens in MATLAB and records by itself. Press Done when RRST has finished and the Physio Recorder shows PASS.",
+      "more": "Subject ID, session and language are passed in (no questions to answer). The recording stops a few seconds after RRST finishes.",
       "prompts": [
         "RRST device and SensorBridge plugged in",
         "Tube in, wedge parked",
         "Flow sensor arrow points toward the participant",
-        "Physio Recorder: signals green, test breaths seen in Flow"
+        "Physio Recorder shows RRST: 1 Check signals, all channels green",
+        "Test breaths (1-2) through the mouthpiece show in the Flow trace"
       ],
       "launch": {
         "command": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:\\cannabodies\\launchers\\Start-RRST.ps1", "-Participant", "{participant}", "-Session", "{session}", "-Language", "e"],

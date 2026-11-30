@@ -436,7 +436,7 @@ def test_full_battery_schedule():
     by_id = {s["id"]: s for s in p["steps"]}
     assert (by_id["hrd"]["at"], by_id["rrst"]["at"], by_id["pvt2"]["at"]) == ("after effort", "after task A",
                                                                              "after task B")
-    assert "Blinding" in by_id["samples-175"]["prompts"] and "Blood: inflammatory cytokines" in by_id["samples-175"]["prompts"]
+    assert "Blinding done" in by_id["samples-175"]["prompts"] and "Blood: inflammatory cytokines" in by_id["samples-175"]["prompts"]
     even = sr.apply_counterbalance(p, *sr.counterbalance_order(p["counterbalance"], dict(WHO, participant="0008")))
     assert [(s["id"], s["at"]) for s in even["steps"] if s["id"] in ("hrd", "rrst")] == [("rrst", "after effort"),
                                                                                        ("hrd", "after task A")]

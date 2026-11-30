@@ -437,3 +437,37 @@ def test_check_lists_the_smaller_protocols_command_targets(capsys):
     sr.main(["--check", "physio-hrd-rrst"])
     out = capsys.readouterr().out
     assert "hrd_launcher.py" in out and "Start-RRST.ps1" in out and "[Physio Recorder: Rest - baseline, start]" in out
+
+
+# ---- step texts: short instructions, longer explanations behind More...
+
+def test_every_shipped_instruction_is_at_most_two_short_lines():
+    for name in sr.protocol_names():
+        for step in sr.load_protocol(name)["steps"]:
+            assert len(step["instructions"]) <= sr.INSTRUCTIONS_MAX, (name, step["id"], len(step["instructions"]))
+            assert "\n" not in step["instructions"], (name, step["id"])
+            for prompt in step["prompts"]:
+                assert len(prompt) <= 100, (name, step["id"], prompt)
+
+
+def test_more_text_is_optional_and_must_be_text(tmp_path):
+    p = sr.validate_protocol(protocol_raw(steps=[dict(STEP, more="  Longer.  "), dict(STEP, id="rrst")]), tmp_path)
+    assert [s["more"] for s in p["steps"]] == ["Longer.", ""]
+    assert '"more" must be a text' in problems_of(protocol_raw(steps=[dict(STEP, more=["x"])]), tmp_path)
+
+
+def test_full_battery_questionnaires_are_one_tick_and_each_tube_its_own():
+    p = sr.load_protocol("full-battery")
+    for step in p["steps"]:
+        if step["id"].startswith("samples-"):
+            questionnaires = [q for q in step["prompts"] if q.startswith("Questionnaires done (")]
+            assert len(questionnaires) == 1, step["id"]
+            assert all(q.startswith(("Blood: ", "Questionnaires done (", "Blinding")) for q in step["prompts"])
+    by_id = {s["id"]: s for s in p["steps"]}
+    assert by_id["samples-pre"]["prompts"] == [
+        "Blood: pharmacokinetics", "Blood: inflammatory cytokines", "Blood: metabolomics",
+        "Questionnaires done (DEQ, CAES, MCQ, STICSA, MIE, PHQ-9, GAD-7, PANAS, CFS, AES, BFI-10)"]
+    assert by_id["samples-175"]["prompts"][-1] == "Blinding done"
+    for sid in ("rrst",):   # the safety points stay ticks, not prose
+        assert {"Tube in, wedge parked", "Flow sensor arrow points toward the participant"} <= set(by_id[sid]["prompts"])
+    assert "Hub off the charger and switched on" in by_id["rest-vas"]["prompts"]

@@ -1,5 +1,5 @@
 {
-  "_note": "Step order rest -> HRD / RRST is PROVISIONAL until Micah confirms. HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. Every task gets participant and session from the Session Runner (no dialog to fill in), and so does the Physio Recorder. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check physio-hrd-rrst",
+  "_note": "Step order rest -> HRD / RRST is PROVISIONAL until Micah confirms. HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. Every task gets participant and session from the Session Runner (no dialog to fill in), and so does the Physio Recorder. Instructions: at most two short lines (200 characters); longer explanations go into \"more\". Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check physio-hrd-rrst",
   "name": "Physio, HRD, RRST",
   "order_status": "Step order and counterbalance rule PROVISIONAL (participant_parity) - confirm with Micah",
   "log_dir": "logs/session_runner",
@@ -11,11 +11,12 @@
     {
       "id": "rest",
       "title": "Resting physiology (15 min)",
-      "instructions": "Click 1 Check signals in the Physio Recorder and wait until every channel title is green. Then press Start here: the Physio Recorder starts the 15-minute rest recording (Rest - baseline) by itself. Press Done when the Physio Recorder says Finished and the Last recording panel shows PASS.",
+      "instructions": "Press Start: the Physio Recorder starts the 15-minute rest recording. Press Done when it says Finished and shows PASS.",
+      "more": "Participant, session and the recording Rest - baseline are filled in from here. The recording starts once 1 Check signals is done (the request waits up to 60 s) and stops by itself after 15 minutes.",
       "prompts": [
         "Hub off the charger and switched on",
         "Belt (port 1) and ECG electrodes (port 2) on the participant",
-        "Physio Recorder: 1 Check signals clicked, every channel title green"
+        "Physio Recorder: 1 Check signals, all channels green"
       ],
       "launch": null,
       "physio": {"recording": "Rest - baseline", "control": "start"}
@@ -23,9 +24,10 @@
     {
       "id": "hrd",
       "title": "HRD (heart rate discrimination)",
-      "instructions": "Click 1 Check signals in the Physio Recorder (it now shows HRD) and wait until every channel title is green. Then press Start here: HRD opens with participant and session filled in (no dialog). Recording starts by itself. Press Done when HRD has finished and the Physio Recorder's Last recording panel shows PASS. If HRD shows an error box (for example: this participant and session already has a folder), read it, press Problem... and tell the researcher.",
+      "instructions": "Press Start: HRD opens and records by itself. Press Done when HRD has finished and the Physio Recorder shows PASS.",
+      "more": "Participant and session are passed in (no dialog). If HRD shows an error box (for example: this participant and session already has a folder), read it, press Problem... and tell the researcher.",
       "prompts": [
-        "Physio Recorder: 1 Check signals clicked, every channel title green"
+        "Physio Recorder shows HRD: 1 Check signals, all channels green"
       ],
       "launch": {
         "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "hrd_launcher.py", "--participant", "{participant}", "--session", "{session}", "--signal", "plux", "--language", "{language}", "--response", "mouse"],
@@ -36,12 +38,14 @@
     {
       "id": "rrst",
       "title": "RRST (breathing resistance)",
-      "instructions": "Click 1 Check signals in the Physio Recorder (it now shows RRST) and wait for green; ask for one or two test breaths through the mouthpiece and check that the Flow trace shows them. Then press Start here: RRST opens in MATLAB with subject ID, session and language passed in (no questions to answer). Recording starts by itself and stops a few seconds after RRST finishes. Press Done when the Last recording panel shows PASS.",
+      "instructions": "Press Start: RRST opens in MATLAB and records by itself. Press Done when RRST has finished and the Physio Recorder shows PASS.",
+      "more": "Subject ID, session and language are passed in (no questions to answer). The recording stops a few seconds after RRST finishes.",
       "prompts": [
         "RRST device and SensorBridge plugged in",
         "Tube in, wedge parked",
         "Flow sensor arrow points toward the participant",
-        "Physio Recorder: signals green, test breaths seen in Flow"
+        "Physio Recorder shows RRST: 1 Check signals, all channels green",
+        "Test breaths (1-2) through the mouthpiece show in the Flow trace"
       ],
       "launch": {
         "command": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:\\cannabodies\\launchers\\Start-RRST.ps1", "-Participant", "{participant}", "-Session", "{session}", "-Language", "e"],
