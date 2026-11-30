@@ -620,6 +620,14 @@ class Session:
                                   f"{self.step(from_id)['status']}) to step {j + 1} ({to_id})")
         return True
 
+    def next_open(self, step_id):
+        """The step to show after this one is finished (Done, Skip): the next unfinished step below it in the
+        protocol's order, else the first unfinished one above it (opened out of order earlier); None when every
+        step is finished (then the end screen follows)."""
+        i = self.position(step_id)
+        later_then_earlier = self.steps[i + 1:] + self.steps[:i]
+        return next((s["id"] for s in later_then_earlier if s["status"] not in FINISHED), None)
+
     def open_steps(self):
         """(id, status) of the steps not finished yet: never started, or started without Done / Problem / Skip."""
         return [(s["id"], s["status"]) for s in self.steps if s["status"] not in FINISHED]
@@ -755,6 +763,24 @@ class Session:
                 "devices": self.devices, "run_order": self.run_order(), "steps": self.steps, "events": self.events}
 
 
+def primary_action(step, state, proc=None):
+    """The step screen's one primary (coloured) button: "start", "done" or None. A checklist step: Done until
+    it is done. A task: Start until it has started (and again after a problem). Once started, Done when nothing
+    is left to wait for: the program ended with exit code 0, a launcher has started the task, or there is no
+    program to watch (opened by hand, a web page, a recording only). None while the program runs or after it
+    failed (the red line says what to do). proc: the launched program of the latest attempt, or None."""
+    status = state["status"]
+    if step["kind"] == "info":
+        return "done" if status != DONE else None
+    if status in (NOT_STARTED, PROBLEM):
+        return "start"
+    if status != STARTED:
+        return None
+    if proc is None:
+        return "done"
+    return "done" if proc["code"] == 0 else None
+
+
 # ---------------------------------------------------------------- command-line check (no window)
 
 def check_cli(name):
@@ -811,6 +837,10 @@ CURRENT_BG = "#d6e4f5"
 LINK_FG = "#1a5fb4"
 MORE_BG = "#f1f3f6"     # the opened More... box
 MORE, LESS = "More…", "Less"
+PRIMARY_BG, PRIMARY_ACTIVE, PRIMARY_OFF = "#1a5fb4", "#164f96", "#a9c0e2"   # the one primary button
+BUTTON_BG, BUTTON_ACTIVE = "#f6f6f6", "#e6e6e6"                              # every other button
+FOCUS_RING = "#e8a317"   # the button the keyboard (Enter / Space) would press
+PRIMARY_FONT = ("Segoe UI", 13, "bold")
 STATUS_FG = {NOT_STARTED: "black", STARTED: AMBER, DONE: GREEN, PROBLEM: RED, SKIPPED: GREY}
 STEP_LIST_WIDTH = 250   # the step list on the left of every step screen (fits a 1366x768 laptop)
 LEVEL_FG = {"ok": GREEN, "wait": AMBER, "bad": RED}
@@ -839,6 +869,7 @@ class App:
         self.open_runs = {}        # step id -> run id of a recording the runner started and stops at Done
         self.proto_cache = {}      # protocol name -> loaded protocol (start screen preview), or None
         self.proc_line = self.physio_line = None
+        self.primary = None        # the step screen's primary button (Start or Done), or None
         self.tick_error = False
         root.title("Session Runner" + (" (DEMO)" if args.demo else ""))
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -850,7 +881,6 @@ class App:
         self.wrap = w - 60
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.bind_all("<MouseWheel>", self.on_wheel)
-        ttk.Style().configure("TButton", font=FONT, padding=8)
         self.header = tk.Label(root, font=BIG, anchor="w", justify="left", padx=12, pady=6, bg="#e8eef7",
                                wraplength=w - 30)   # the time since administration wraps, never cut off
         self.header.pack(fill="x")
@@ -887,6 +917,35 @@ class App:
                             wraplength=wrap or self.wrap, **kw)
         lab.pack(fill="x", anchor="w", pady=2)
         return lab
+
+    def button(self, parent, text, command, small=False):
+        """A plain button (set_button makes it the primary one). Enter or Space presses the focused button."""
+        b = self.tk.Button(parent, text=text, command=command, cursor="hand2", relief="solid", bd=1,
+                           highlightthickness=2, highlightcolor=FOCUS_RING,
+                           highlightbackground=self.root.cget("bg"))
+        b.small = small
+        b.bind("<Return>", lambda _e: b.invoke())
+        self.set_button(b)
+        return b
+
+    def set_button(self, b, enabled=True, primary=False, text=None):
+        if primary:
+            look = dict(font=PRIMARY_FONT, fg="white", bg=PRIMARY_BG if enabled else PRIMARY_OFF,
+                        activebackground=PRIMARY_ACTIVE, activeforeground="white", disabledforeground="white",
+                        padx=26, pady=6)
+        else:
+            look = dict(font=SMALL_BOLD if b.small else FONT, fg="black", bg=BUTTON_BG,
+                        activebackground=BUTTON_ACTIVE, activeforeground="black", disabledforeground="#a8a8a8",
+                        padx=10 if b.small else 14, pady=1 if b.small else 6)
+        if text is not None:
+            look["text"] = text
+        b.config(state="normal" if enabled else "disabled", **look)
+
+    def focus_primary(self):
+        """Keyboard focus on the primary button (never presses it, never raises the window over a task)."""
+        b = self.primary
+        if b is not None and b.winfo_exists() and str(b.cget("state")) == "normal":
+            b.focus_set()
 
     def ask_line(self, title, prompt):
         """A required one-line note; None if cancelled."""
@@ -936,7 +995,9 @@ class App:
         self.order_box = ttk.Frame(self.body)
         self.order_box.pack(fill="x", anchor="w")
         self.start_msg = self.label(self.body, "", fg=RED)
-        ttk.Button(self.body, text="Next  >", command=self.start_next).pack(anchor="w", pady=10)
+        b = self.button(self.body, "Next  >", self.start_next)
+        self.set_button(b, primary=True)
+        b.pack(anchor="w", pady=10)
         self.root.bind("<Return>", lambda e: self.start_next())
         self.protocol_var.trace_add("write", lambda *_: self.order_choice.set(-1))
         for var in [self.protocol_var] + self.vars[1:]:
@@ -1030,19 +1091,18 @@ class App:
                    fg=GREY)
         self.dev_frame = ttk.Frame(self.body, padding=(0, 8))
         self.dev_frame.pack(fill="x")
-        buttons = ttk.Frame(self.body, padding=(0, 10))
-        buttons.pack(fill="x")
-        self.btn_recheck = ttk.Button(buttons, text="Check again", command=self.run_device_check)
-        self.btn_recheck.pack(side="left", padx=(0, 10))
-        self.btn_dev_ok = ttk.Button(buttons, text="Continue  >", command=self.devices_continue, state="disabled")
+        buttons = self.tk.Frame(self.body)
+        buttons.pack(fill="x", pady=10)
+        self.btn_dev_ok = self.button(buttons, "Continue  >", self.devices_continue)
         self.btn_dev_ok.pack(side="left", padx=(0, 10))
-        self.btn_dev_skip = ttk.Button(buttons, text="Continue anyway (give a reason)...", command=self.devices_skip,
-                                       state="disabled")
+        self.btn_recheck = self.button(buttons, "Check again", self.run_device_check)
+        self.btn_recheck.pack(side="left", padx=(0, 10))
+        self.btn_dev_skip = self.button(buttons, "Continue anyway...", self.devices_skip)
         self.btn_dev_skip.pack(side="left")
         if not self.protocol["devices"]:
             self.device_results = {}
             self.label(self.dev_frame, "No devices to check in this protocol.")
-            self.btn_dev_ok.config(state="normal")
+            self.set_device_buttons(True)
             return
         self.run_device_check()
 
@@ -1051,7 +1111,7 @@ class App:
             child.destroy()
         self.label(self.dev_frame, "Checking ...", fg=GREY)
         for b in (self.btn_recheck, self.btn_dev_ok, self.btn_dev_skip):
-            b.config(state="disabled")
+            self.set_button(b, enabled=False, primary=b is self.btn_dev_ok)
         names = list(self.protocol["devices"])
         box = {}
 
@@ -1081,10 +1141,14 @@ class App:
             tk.Label(self.dev_frame, text=DEVICES[name][0], font=BOLD).grid(row=r, column=1, sticky="w")
             tk.Label(self.dev_frame, text=detail, font=FONT, fg="black" if ok else RED, wraplength=600,
                      justify="left").grid(row=r, column=2, sticky="w", padx=12)
-        all_ok = all(ok for ok, _ in self.device_results.values())
-        self.btn_recheck.config(state="normal")
-        self.btn_dev_ok.config(state="normal" if all_ok else "disabled")
-        self.btn_dev_skip.config(state="disabled" if all_ok else "normal")
+        self.set_device_buttons(all(ok for ok, _ in self.device_results.values()))
+
+    def set_device_buttons(self, all_ok):
+        """All green: Continue is the primary button. A red light: Check again is (after fixing it)."""
+        self.set_button(self.btn_dev_ok, enabled=all_ok, primary=all_ok)
+        self.set_button(self.btn_recheck, enabled=bool(self.protocol["devices"]), primary=not all_ok)
+        self.set_button(self.btn_dev_skip, enabled=not all_ok)
+        (self.btn_dev_ok if all_ok else self.btn_recheck).focus_set()
 
     def devices_continue(self):
         self.session.record_devices(self.device_results)
@@ -1104,8 +1168,8 @@ class App:
         info = step["kind"] == "info"
         self.clear()
         # buttons first, at the bottom, so a small screen never hides them
-        buttons = ttk.Frame(self.body, padding=(0, 8))
-        buttons.pack(side="bottom", fill="x")
+        buttons = tk.Frame(self.body)
+        buttons.pack(side="bottom", fill="x", pady=(10, 0))
         self.step_buttons = []
         wrap = self.wrap
         if len(self.protocol["steps"]) > 1:
@@ -1126,12 +1190,17 @@ class App:
         if step["more"]:
             self.more_toggle(main, step["more"], wrap)
         ticks = self.ticks.setdefault(step["id"], [tk.BooleanVar() for _ in step["prompts"]])
+        self.btn_tick_all = None
         if step["prompts"]:
-            self.label(main, "Tick each one, then press Done:" if info else "Tick each one before you press Start:",
-                       BOLD).pack_configure(pady=(8, 2))
+            row = tk.Frame(main)
+            row.pack(fill="x", anchor="w", pady=(10, 2))
+            tk.Label(row, text="Tick when done:" if info else "Tick before Start:", font=BOLD).pack(side="left")
+            if len(step["prompts"]) > 1:
+                self.btn_tick_all = self.button(row, "Tick all", self.tick_all, small=True)
+                self.btn_tick_all.pack(side="left", padx=14)
             for text, var in zip(step["prompts"], ticks):
                 tk.Checkbutton(main, text=text, variable=var, font=FONT, anchor="w", justify="left", bd=0, pady=1,
-                               wraplength=wrap - 30, command=self.update_step_buttons).pack(fill="x", anchor="w")
+                               wraplength=wrap - 30, command=self.on_tick).pack(fill="x", anchor="w")
         if step["type_into_task"]:
             box = tk.Frame(main, bg=TYPE_BG, padx=12, pady=6, highlightthickness=1, highlightbackground=AMBER)
             box.pack(fill="x", pady=(10, 4))
@@ -1157,24 +1226,46 @@ class App:
         self.proc_line = self.label(main, "", BOLD, wrap=wrap)
         self.step_status = self.label(main, "", BOLD, wrap=wrap)
         self.step_status.pack_configure(pady=(6, 0))
-        self.btn_back = ttk.Button(buttons, text="<  Back", command=self.step_back)
-        self.btn_back.pack(side="left", padx=(0, 16))
-        self.btn_start = ttk.Button(buttons, text="Start", command=self.step_start)
+        self.btn_back = self.button(buttons, "<  Back", self.step_back)
+        self.btn_back.pack(side="left", padx=(0, 24))
+        self.btn_start = self.button(buttons, "Start", self.step_start)
         if not info:   # a checklist step has nothing to start: tick, then Done
-            self.btn_start.pack(side="left", padx=(0, 8))
-        self.btn_done = ttk.Button(buttons, text="Done", command=self.step_done)
-        self.btn_done.pack(side="left", padx=(0, 8))
-        self.btn_problem = ttk.Button(buttons, text="Problem...", command=self.step_problem)
-        self.btn_problem.pack(side="left", padx=(0, 8))
-        self.btn_next = ttk.Button(buttons, text="Next step  >", command=self.step_next)
+            self.btn_start.pack(side="left", padx=(0, 10))
+        self.btn_done = self.button(buttons, "Done", self.step_done)
+        self.btn_done.pack(side="left", padx=(0, 10))
+        self.btn_problem = self.button(buttons, "Problem...", self.step_problem)
+        self.btn_problem.pack(side="left", padx=(0, 10))
+        self.btn_next = self.button(buttons, "Next  >", self.step_next)
         self.btn_next.pack(side="right")
-        self.btn_skip = ttk.Button(buttons, text="Skip step...", command=self.step_skip)
-        self.btn_skip.pack(side="right", padx=(0, 8))
+        self.btn_skip = self.button(buttons, "Skip...", self.step_skip)
+        self.btn_skip.pack(side="right", padx=(0, 10))
         if self.link and step["physio"] and self.session.step(step["id"])["status"] not in FINISHED:
             # the recorder switches to this step's recording while the RA does the tick boxes (Check
             # signals with the right recording, e.g. the flow sensor for RRST); only when it changed
             self.link.values(step["id"], step["title"], step["physio"]["recording"])
         self.update_step_buttons()
+        self.focus_primary()
+
+    def tick_all(self):
+        """Tick every box of this step at once (the RA has done them all); focus moves to Start / Done."""
+        for var in self.ticks[self.protocol["steps"][self.index]["id"]]:
+            var.set(True)
+        self.on_tick()
+
+    def on_tick(self):
+        """A box was ticked or unticked. The last tick moves the keyboard focus to Start / Done (never presses it)."""
+        self.update_step_buttons()
+        if all(v.get() for v in self.ticks[self.protocol["steps"][self.index]["id"]]):
+            self.focus_primary()
+
+    def current_proc(self, step_id):
+        """The launched program of this step's latest attempt, or None."""
+        attempts = self.session.step(step_id)["attempts"]
+        p = self.procs.get(step_id)
+        return p if p and attempts and attempts[-1]["n"] == p["attempt"] else None
+
+    def on_step_screen(self):
+        return self.proc_line is not None and self.proc_line.winfo_exists()
 
     def more_toggle(self, parent, text, wrap):
         """More... under the instructions: the step's longer explanation, collapsed until it is clicked."""
@@ -1225,36 +1316,42 @@ class App:
         state = self.session.step(step["id"])
         ticked = all(v.get() for v in self.ticks[step["id"]])
         attempts = state["attempts"]
-        self.btn_start.config(text="Start again (repeat)" if attempts else "Start",
-                              state="normal" if ticked else "disabled")
-        if info:
-            self.btn_done.config(state="normal" if ticked and state["status"] != DONE else "disabled")
-            self.btn_problem.config(state="normal")
-        else:
-            self.btn_done.config(state="normal" if attempts and state["status"] != DONE else "disabled")
-            self.btn_problem.config(state="normal" if attempts else "disabled")
-        self.btn_next.config(state="normal" if state["status"] in (DONE, PROBLEM, SKIPPED) else "disabled")
-        self.btn_back.config(state="normal" if self.index > 0 else "disabled")
-        last = attempts[-1] if attempts else None
         status = state["status"]
+        proc = self.current_proc(step["id"])
+        primary = primary_action(step, state, proc)
+        self.primary = {"start": self.btn_start, "done": self.btn_done}.get(primary)
+        if info:
+            done_ok, problem_ok = ticked and status != DONE, True
+        else:
+            done_ok, problem_ok = bool(attempts) and status != DONE, bool(attempts)
+        self.set_button(self.btn_start, enabled=ticked, primary=primary == "start",
+                        text="Start again" if attempts else "Start")
+        self.set_button(self.btn_done, enabled=done_ok, primary=primary == "done")
+        self.set_button(self.btn_problem, enabled=problem_ok)
+        self.set_button(self.btn_next, enabled=status in FINISHED)
+        self.set_button(self.btn_back, enabled=self.index > 0)
+        self.set_button(self.btn_skip, enabled=status not in FINISHED)
+        if self.btn_tick_all is not None:
+            self.set_button(self.btn_tick_all, enabled=not ticked)
+        last = attempts[-1] if attempts else None
         if status == NOT_STARTED and info:
-            text, fg = ("Tick every box, then press Done." if not ticked else "Ready: press Done."), GREY
+            text, fg = ("Tick every box, then Done." if not ticked else "Ready: press Done."), GREY
         elif status == NOT_STARTED:
-            text, fg = ("Tick every box, then press Start." if not ticked else "Ready: press Start."), GREY
+            text, fg = ("Tick every box, then Start." if not ticked else "Ready: press Start."), GREY
         elif status == STARTED:
-            text, fg = (f"Started at {last['started'][11:16]} (attempt {last['n']}). Press Done when it has "
-                        "finished, or Problem if something went wrong."), AMBER
+            text, fg = ("" if proc else f"Started at {last['started'][11:16]}"
+                        + (f" (attempt {last['n']})" if last["n"] > 1 else "")
+                        + ". Press Done when it has finished."), AMBER
         elif status == DONE:
-            text, fg = f"Done at {last['ended'][11:16] if last and last['ended'] else '?'}. Press Next step.", GREEN
+            text, fg = f"Done at {last['ended'][11:16] if last and last['ended'] else '?'}.", GREEN
             if step["time_zero"] and self.session.time_zero:
-                text += (f"\nTime zero: {self.session.time_zero:%H:%M}. The step list now shows the time of each "
-                         "step.")
+                text += f" Time zero: {self.session.time_zero:%H:%M}. The step list now shows each step's time."
         elif status == PROBLEM:
             text, fg = (f"Problem noted: {state['notes'][-1]}\n"
-                        + ("Press Done once it is sorted, or Next step to go on." if info else
-                           "Start again (repeat) once it is fixed, or Next step to go on.")), RED
+                        + ("Press Done once it is sorted, or Next to go on." if info else
+                           "Start again once it is fixed, or Next to go on.")), RED
         else:
-            text, fg = f"Skipped: {state['notes'][-1][len('skipped: '):]}. Press Next step.", GREY
+            text, fg = f"Skipped: {state['notes'][-1][len('skipped: '):]}.", GREY
         self.step_status.config(text=text, fg=fg)
         self.update_live_lines()
         self.refresh_step_list()
@@ -1278,7 +1375,7 @@ class App:
         "while_running": start the recording RUN_DELAY_S after the launch (never if the program has exited
         by then), stop it RUN_MARGIN_S after the exit."""
         from tkinter import messagebox
-        failed = []
+        failed, exited = [], []
         for sid, p in list(self.procs.items()):
             run = p.get("run")
             if p["code"] is None:
@@ -1290,6 +1387,7 @@ class App:
                         if run["state"] == "waiting":   # exited before the recording started (refused): none
                             run["state"] = "dropped"
                     self.session.exited(sid, p["attempt"], code, p["returns"])
+                    exited.append((sid, p))
                     if code != 0:
                         failed.append((sid, p))
             now = clock()
@@ -1303,6 +1401,8 @@ class App:
             if run and run["state"] == "started" and p["code"] is not None and now >= run["stop_at"]:
                 self.stop_open_runs(sid)
                 run["state"] = "stopped"
+        for sid, p in exited:
+            self.proc_exited(sid, p)
         if failed:
             self.update_live_lines()
         for sid, p in failed:
@@ -1311,6 +1411,16 @@ class App:
             messagebox.showerror(f"{title}: did not start or ended with an error",
                                  proc_text(p)[0] + "\n\nPress Problem... on that step to note what happened.",
                                  parent=self.root)
+
+    def proc_exited(self, sid, p):
+        """A launched program has ended: refresh the step on screen. Exit code 0 of the task program itself (not
+        of a launcher, whose task still runs) makes Done the primary button and moves the keyboard focus to it;
+        the RA still presses it."""
+        if not self.on_step_screen() or self.protocol["steps"][self.index]["id"] != sid:
+            return
+        self.update_step_buttons()
+        if p["code"] == 0 and p["returns"] == "end":
+            self.focus_primary()
 
     def update_live_lines(self):
         if self.session is None or self.proc_line is None or not self.proc_line.winfo_exists():
@@ -1516,7 +1626,7 @@ class App:
         self.session.done(step["id"])
         if self.link:
             self.stop_open_runs(step["id"])
-        self.step_next()
+        self.advance()
 
     def step_problem(self):
         note = self.ask_line("Problem", "What went wrong? (one line, goes into the session log)")
@@ -1534,7 +1644,16 @@ class App:
             self.session.skip(sid, reason)
             if self.link:
                 self.stop_open_runs(sid)
-            self.step_next()
+            self.advance()
+
+    def advance(self):
+        """After Done / Skip: the next unfinished step in the protocol's order (finished ones are passed over),
+        or the end screen when every step is finished. Next / Back still move one step."""
+        nxt = self.session.next_open(self.protocol["steps"][self.index]["id"])
+        if nxt is None:
+            self.show_end()
+        else:
+            self.show_step(self.session.position(nxt))
 
     def step_back(self):
         if self.index > 0:
@@ -1553,10 +1672,13 @@ class App:
         if self.link:
             self.link.end()
         self.clear()
-        buttons = ttk.Frame(self.body, padding=(0, 10))   # first, at the bottom: never hidden by a long table
-        buttons.pack(side="bottom", fill="x")
-        ttk.Button(buttons, text="<  Back to the last step", command=self.end_back).pack(side="left", padx=(0, 10))
-        ttk.Button(buttons, text="Close", command=self.root.destroy).pack(side="left")
+        buttons = self.tk.Frame(self.body)   # first, at the bottom: never hidden by a long table
+        buttons.pack(side="bottom", fill="x", pady=(10, 0))
+        self.button(buttons, "<  Back", self.end_back).pack(side="left", padx=(0, 24))
+        close = self.button(buttons, "Close", self.root.destroy)
+        self.set_button(close, primary=True)
+        close.pack(side="left")
+        close.focus_set()
         self.label(self.body, "Session finished", BIG)
         d = self.session.devices or {}
         dev = "all green" if d.get("all_ok") else f"continued without all green: {d.get('skip_reason')}"

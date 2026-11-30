@@ -471,3 +471,107 @@ def test_full_battery_questionnaires_are_one_tick_and_each_tube_its_own():
     for sid in ("rrst",):   # the safety points stay ticks, not prose
         assert {"Tube in, wedge parked", "Flow sensor arrow points toward the participant"} <= set(by_id[sid]["prompts"])
     assert "Hub off the charger and switched on" in by_id["rest-vas"]["prompts"]
+
+
+# ---- fewer clicks: Tick all, the primary button, Done moves on to the next unfinished step
+
+def test_next_open_is_the_next_unfinished_step_in_protocol_order(tmp_path):
+    s = four_step_session(tmp_path)              # rest, hrd, rrst, effort
+    assert s.next_open("rest") == "hrd"
+    s.start("rrst")
+    s.done("rrst")                                # done out of order earlier
+    s.start("hrd")
+    s.done("hrd")
+    assert s.next_open("hrd") == "effort"         # rrst is finished: passed over
+    s.skip("effort", "device broken")
+    assert s.next_open("effort") == "rest"        # nothing finished below: the first unfinished one above
+    s.start("rest")
+    assert s.next_open("effort") == "rest"        # started but not finished still counts as open
+    s.problem("rest", "electrode off")
+    assert s.next_open("rest") is None            # every step finished: the end screen
+
+
+class Var:
+    def __init__(self, value=False):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+def fake_step_app(tmp_path, index=0):
+    """The App's step-screen logic without a window."""
+    s = four_step_session(tmp_path)
+    app = types.SimpleNamespace(protocol=s.protocol, session=s, index=index, link=None, shown=[], focus=[],
+                                ticks={st["id"]: [Var(), Var()] for st in s.protocol["steps"]})
+    app.show_step = lambda i: (app.shown.append(s.protocol["steps"][i]["id"]), setattr(app, "index", i))
+    app.show_end = lambda: app.shown.append("END")
+    app.update_step_buttons = lambda: None
+    app.focus_primary = lambda: app.focus.append(s.protocol["steps"][app.index]["id"])
+    app.on_step_screen = lambda: True
+    for name in ("step_done", "step_skip", "advance", "tick_all", "on_tick", "proc_exited"):
+        setattr(app, name, getattr(sr.App, name).__get__(app))
+    return app
+
+
+def test_done_opens_the_next_unfinished_step_and_the_end_screen_last(tmp_path, monkeypatch):
+    app = fake_step_app(tmp_path)
+    app.session.start("hrd")
+    app.session.done("hrd")                       # hrd was done out of order
+    app.session.start("rest")
+    app.step_done()                               # rest -> rrst: hrd passed over, no Next click
+    assert app.shown == ["rrst"]
+    monkeypatch.setattr(app, "ask_line", lambda *a: "participant tired", raising=False)
+    app.step_skip()                               # Skip moves on the same way
+    assert app.shown == ["rrst", "effort"]
+    app.session.start("effort")
+    app.step_done()
+    assert app.shown[-1] == "END"
+    text = app.session.txt_path.read_text(encoding="utf-8")
+    assert "GOTO" not in text                     # moving on in protocol order is not "out of order"
+
+
+def test_tick_all_ticks_every_box_and_focuses_the_primary_button(tmp_path):
+    app = fake_step_app(tmp_path, index=1)
+    app.tick_all()
+    assert all(v.get() for v in app.ticks["hrd"]) and app.focus == ["hrd"]
+    assert not any(v.get() for v in app.ticks["rest"])   # only this step's boxes
+
+
+def test_ticking_the_last_box_focuses_done_but_never_presses_it(tmp_path):
+    app = fake_step_app(tmp_path)
+    app.ticks["rest"][0].set(True)
+    app.on_tick()
+    assert app.focus == []                        # one box still open
+    app.ticks["rest"][1].set(True)
+    app.on_tick()
+    assert app.focus == ["rest"]
+    assert app.session.step("rest")["status"] == sr.NOT_STARTED and app.shown == []
+
+
+def test_task_exit_code_0_focuses_done_a_launcher_or_an_error_does_not(tmp_path):
+    app = fake_step_app(tmp_path)
+    app.proc_exited("rest", {"code": 0, "returns": "started"})   # a launcher: the task itself still runs
+    app.proc_exited("rest", {"code": 1, "returns": "end"})       # an error: the red line says what to do
+    app.proc_exited("hrd", {"code": 0, "returns": "end"})        # another step than the one on screen
+    assert app.focus == []
+    app.proc_exited("rest", {"code": 0, "returns": "end"})
+    assert app.focus == ["rest"] and app.session.step("rest")["status"] == sr.NOT_STARTED   # Done not pressed
+
+
+def test_one_primary_button_per_screen_state():
+    task, info = {"kind": "task"}, {"kind": "info"}
+    state = lambda status: {"status": status}
+    assert sr.primary_action(info, state(sr.NOT_STARTED)) == "done"
+    assert sr.primary_action(info, state(sr.PROBLEM)) == "done"
+    assert sr.primary_action(info, state(sr.DONE)) is None
+    assert sr.primary_action(task, state(sr.NOT_STARTED)) == "start"
+    assert sr.primary_action(task, state(sr.PROBLEM)) == "start"           # Start again
+    assert sr.primary_action(task, state(sr.STARTED), {"code": None}) is None   # running: nothing to press yet
+    assert sr.primary_action(task, state(sr.STARTED), {"code": 0}) == "done"
+    assert sr.primary_action(task, state(sr.STARTED), {"code": 2}) is None
+    assert sr.primary_action(task, state(sr.STARTED), None) == "done"     # web page / opened by hand
+    assert sr.primary_action(task, state(sr.DONE)) is None and sr.primary_action(task, state(sr.SKIPPED)) is None

@@ -298,7 +298,9 @@ def fake_app(tmp_path, monkeypatch, physio):
     monkeypatch.setattr(sr, "clock", lambda: now[0])
     p = protocol(tmp_path, [step("restvas", launch={"command": ["x.exe"]}, physio=physio)])
     app = types.SimpleNamespace(protocol=p, session=sr.Session(p, WHO, now=lambda: now[0]), open_runs={},
-                                procs={}, update_live_lines=lambda: None, root=types.SimpleNamespace(bell=lambda: None))
+                                procs={}, update_live_lines=lambda: None, root=types.SimpleNamespace(bell=lambda: None),
+                                exits=[])
+    app.proc_exited = lambda sid, proc: app.exits.append((sid, proc["code"]))
     app.link = handoff.RunnerLink(app.session.session_id, "0007", "1", path=tmp_path / "runner.json",
                                   now=lambda: now[0])
     for name in ("poll_procs", "start_physio_run", "stop_open_runs"):
@@ -323,6 +325,7 @@ def test_while_running_starts_after_launch_and_stops_after_exit(tmp_path, monkey
     proc.code = 0
     now[0] += datetime.timedelta(minutes=6)
     app.poll_procs()   # exited: the stop waits RUN_MARGIN_S
+    assert app.exits == [("restvas", 0)]   # the step screen is refreshed (Done highlighted)
     assert handoff.read_json(tmp_path / "runner.json")["stop"] == []
     now[0] += datetime.timedelta(seconds=sr.RUN_MARGIN_S)
     app.poll_procs()
