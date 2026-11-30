@@ -36,8 +36,14 @@ Open **Session Runner** (desktop shortcut, or `windows\session_runner.bat`).
    runs its short version) or *Tutorials only* (training day: type the participant; session is `0`; only
    the tasks' tutorials are shown, nothing else). A purple **TEST RUN** or **TUTORIALS ONLY** tag then
    stays at the top of every screen. In a short test, a task without a short version says *No short
-   version: runs full length.*
-5. Click **Next**, check the summary (it includes the mode and the order), click **Yes**. A red line under
+   version: runs full length.* In *Tutorials only* a tick box **Record physiology (Physio Recorder)**
+   appears on the same row, unticked: then nothing is sent to the Physio Recorder, the device check does
+   not need it, and each step says *Physiology is not recorded*. Tick it to record as in a real session.
+5. **Heart signal for HRD** (protocols with HRD): *ECG (PLUX)* (the default) or *Pulse oximeter (Nonin)*
+   (HRD then reads the pulse from the Nonin finger clip; the HRD screen says so). *Tutorials only* picks
+   Nonin for you, other modes ECG; once you click one yourself, it stays when you change the mode.
+6. Click **Next**, check the summary (it includes the mode, the order, the heart signal and, in tutorials
+   only, whether physiology is recorded), click **Yes**. A red line under
    the fields says what to fix.
 
 From now on the participant, session and your initials are shown at the top of every screen, with a
@@ -267,6 +273,15 @@ each step's command gets. A step lists them in `"variants"` (all optional), and 
 - Shipped: HRD and RRST have all five variants, tutorial level `reminder` (RRST's short test is
   `-Trials 4`: it takes even trial counts only). Full battery: rest + body ratings 10 s in a short test,
   the PVT's practice in a short test, PVT 1's practice in tutorials only; the effort task has no variants.
+- `"signal_nonin"`: added after the mode's variant, in every mode, when the RA picks *Pulse oximeter
+  (Nonin)* as the heart signal for HRD. The start screen shows the heart signal row only for a protocol
+  with a step that has this variant. Shipped: HRD has `["--signal", "nonin"]` (after the command's own
+  `--signal plux`; the last one counts). Change the value here only. The log says `heart signal nonin` on
+  its first line and `"heart_signal"` in the JSON (`null` when no step uses it).
+- *Tutorials only* without *Record physiology*: every step's `"physio"` (and its after-program's) is
+  dropped for that session and `physio_recorder` leaves the device check; the log has `PHYSIO off
+  (tutorials only)` and `"physio": false` (`true` otherwise). The Physio Recorder is left alone: if it is
+  open it still shows the PLUX signals, and HRD with *ECG (PLUX)* still needs its PLUX stream.
 
 **The Physio Recorder from the protocol.** `"physio": {"recording": "<recording type>", "control": ...}` on
 a step sends participant, session and that recording type to the Physio Recorder (see *Values from the
