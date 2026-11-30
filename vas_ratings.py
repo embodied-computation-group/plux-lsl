@@ -6,6 +6,8 @@ Start it from windows\\vas_ratings.bat, or:
     add --windowed for a 1366x768 window instead of full screen (checking the layout on a big monitor)
     add --rest-seconds 300 to start with a resting period: a screen for the RA (Start), then only a fixation
     cross for 300 s (no countdown), then the ratings. Markers rest_start / rest_end (rest_aborted on Esc).
+    add --label after-hrd when one set is rated more than once in a session (the post-task set after HRD and
+    after RRST): the label goes into the file names, a "label" CSV column and the JSON sidecar.
 
 Item sets are JSON files in vas\\ (vas\\rest-body.json): question text and the two anchors per item, in the
 order shown. Each scale is a continuous line, 0 (left anchor) to 100 (right anchor); there is no marker until
@@ -13,9 +15,9 @@ the participant clicks the line, and no number is ever shown. Esc asks "Quit rat
 answered.
 
 Output per run, never overwritten (a new time stamp per run), in the Physio Recorder's data tree:
-    data\\sub-<P>\\ses-<S>\\sub-<P>_ses-<S>_vas-<set>_<YYYYMMDD-HHMMSS>.csv   one row per item
-    data\\sub-<P>\\ses-<S>\\sub-<P>_ses-<S>_vas-<set>_<YYYYMMDD-HHMMSS>.json  item texts, set file hash, version,
-                                                                           status (complete / aborted / error)
+    data\\sub-<P>\\ses-<S>\\sub-<P>_ses-<S>_vas-<set>[_<label>]_<YYYYMMDD-HHMMSS>.csv   one row per item
+    data\\sub-<P>\\ses-<S>\\sub-<P>_ses-<S>_vas-<set>[_<label>]_<YYYYMMDD-HHMMSS>.json  item texts, set file hash,
+                                                              version, label, status (complete / aborted / error)
 Both are rewritten after every answer, so a crash keeps the answers given so far.
 If pylsl works, an LSL marker stream "VAS" (type Markers) sends vas_start, item_<id>_onset,
 item_<id>_response_<rating>, and vas_end or vas_aborted.
@@ -50,9 +52,10 @@ ITEM_KEYS = {"id", "question", "left_anchor", "right_anchor"}
 DEFAULT_INSTRUCTIONS = ("Click on the line to place the marker, adjust it if you like, then click Continue.")
 DEFAULT_THANK_YOU = "Thank you."
 
-CSV_COLUMNS = ["participant", "session", "set", "item_index", "item_id", "rating", "rt_s", "n_changes",
+CSV_COLUMNS = ["participant", "session", "set", "label", "item_index", "item_id", "rating", "rt_s", "n_changes",
                "onset_time", "onset_lsl", "n_visits", "first_rating", "time_on_item_s"]
 COLUMN_NOTES = {
+    "label": "the run's --label (e.g. after-hrd), empty without one",
     "item_index": "1-based position in the set (the order shown)",
     "rating": "final rating, 0 (left anchor) to 100 (right anchor), one decimal; empty = not answered",
     "rt_s": "seconds from onset to Continue, for the visit with the item's first Continue",
@@ -68,6 +71,8 @@ COLUMN_NOTES = {
 COMPLETE, ABORTED, ERROR, RUNNING, NOT_STARTED = "complete", "aborted", "error", "in progress", "not started"
 RESTING = "resting"
 MAX_REST_SECONDS = 3600
+LABEL_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+MAX_LABEL = 40
 REST_TEXT = "Please sit back, relax and keep your eyes open, looking at the cross. This takes {duration}."
 
 
@@ -174,11 +179,12 @@ def load_item_set(name_or_path, folder=VAS_DIR):
 
 # ---------------------------------------------------------------- arguments
 
-def validate_args(participant, session, set_name, rest_seconds=0):
+def validate_args(participant, session, set_name, rest_seconds=0, label=""):
     """(values, problems), like the Session Runner's start screen. Participant: exactly 4 digits (0001-9999),
     kept as text so 0007 stays 0007. Session: a number without a leading zero (1, not 01), so the folder is
-    ses-1 like the Physio Recorder's. rest_seconds: whole seconds, 0 (no rest) to MAX_REST_SECONDS."""
-    participant, session, set_name = (str(x or "").strip() for x in (participant, session, set_name))
+    ses-1 like the Physio Recorder's. rest_seconds: whole seconds, 0 (no rest) to MAX_REST_SECONDS. label:
+    empty, or lower-case letters, digits and single dashes (after-hrd); it becomes part of the file names."""
+    participant, session, set_name, label = (str(x or "").strip() for x in (participant, session, set_name, label))
     problems = []
     rest_text = str(rest_seconds if rest_seconds is not None else 0).strip()
     rest = int(rest_text) if re.fullmatch(r"[0-9]+", rest_text) else None
@@ -190,7 +196,11 @@ def validate_args(participant, session, set_name, rest_seconds=0):
         problems.append("Session: a number (type 1, not 01)")
     if not set_name:
         problems.append("Set: the name of an item set in vas\\, e.g. rest-body")
-    return {"participant": participant, "session": session, "set": set_name, "rest_seconds": rest or 0}, problems
+    if label and not (LABEL_RE.fullmatch(label) and len(label) <= MAX_LABEL):
+        problems.append(f"Label: lower-case letters, digits and single dashes, at most {MAX_LABEL} characters, "
+                        "e.g. after-hrd")
+    return {"participant": participant, "session": session, "set": set_name, "rest_seconds": rest or 0,
+            "label": label}, problems
 
 
 def build_parser():
@@ -200,6 +210,8 @@ def build_parser():
     ap.add_argument("--set", dest="set_name", help=f"item set in vas\\ (default {DEFAULT_SET}) or a .json path")
     ap.add_argument("--rest-seconds", default="0",
                     help="seconds of rest (fixation cross) before the ratings; 0 = no rest (default)")
+    ap.add_argument("--label", help="added to the file names and saved with the ratings, e.g. after-hrd "
+                                    "(one set rated more than once in a session)")
     ap.add_argument("--windowed", action="store_true", help="a 1366x768 window instead of full screen")
     return ap
 
@@ -375,14 +387,15 @@ class VasRun:
     def n_answered(self):
         return sum(rec["rating"] is not None for rec in self.records)
 
-    def rows(self, participant, session, set_name):
+    def rows(self, participant, session, set_name, label=""):
         """One CSV row per item, in the order shown; unanswered items have an empty rating."""
         def num(x, digits):
             return "" if x is None else f"{x:.{digits}f}"
         out = []
         for n, (item, rec) in enumerate(zip(self.items, self.records), 1):
             onset = rec["onset_time"]
-            out.append({"participant": participant, "session": session, "set": set_name, "item_index": n,
+            out.append({"participant": participant, "session": session, "set": set_name, "label": label,
+                        "item_index": n,
                         "item_id": item["id"], "rating": num(rec["rating"], 1), "rt_s": num(rec["rt"], 3),
                         "n_changes": rec["n_changes"],
                         "onset_time": onset.isoformat(timespec="milliseconds") if onset else "",
@@ -398,12 +411,13 @@ def stamp(t):
     return t.strftime("%Y%m%d-%H%M%S")
 
 
-def output_paths(data_dir, participant, session, set_name, t):
+def output_paths(data_dir, participant, session, set_name, t, label=""):
     """(csv, json) paths that do not exist yet, created empty so no other run can take them:
-    data/sub-P/ses-S/sub-P_ses-S_vas-<set>_YYYYMMDD-HHMMSS.csv (a -2, -3 ... suffix if that second is taken)."""
+    data/sub-P/ses-S/sub-P_ses-S_vas-<set>[_<label>]_YYYYMMDD-HHMMSS.csv (a -2, -3 ... suffix if that second
+    is taken)."""
     folder = Path(data_dir) / f"sub-{participant}" / f"ses-{session}"
     folder.mkdir(parents=True, exist_ok=True)
-    base = f"sub-{participant}_ses-{session}_vas-{set_name}_{stamp(t)}"
+    base = f"sub-{participant}_ses-{session}_vas-{set_name}" + (f"_{label}" if label else "") + f"_{stamp(t)}"
     stem, n = base, 2
     while True:
         csv_path, json_path = folder / f"{stem}.csv", folder / f"{stem}.json"
@@ -449,11 +463,11 @@ class Output:
     """The run's CSV and JSON sidecar. save() rewrites both from the VasRun (after every answer and at the end)."""
 
     def __init__(self, item_set, participant, session, data_dir=DATA_DIR, started=None, version=None,
-                 lsl_available=False, screen=None):
-        self.item_set, self.participant, self.session = item_set, participant, session
+                 lsl_available=False, screen=None, label=""):
+        self.item_set, self.participant, self.session, self.label = item_set, participant, session, label or ""
         self.started = started or datetime.datetime.now()
         self.csv_path, self.json_path = output_paths(data_dir, participant, session, item_set["name"],
-                                                     self.started)
+                                                     self.started, self.label)
         self.version = version if version is not None else app_version()
         self.lsl_available, self.screen = lsl_available, screen
         self.status_note = ""
@@ -467,6 +481,7 @@ class Output:
         return {
             "app": "vas_ratings.py", "version": self.version,
             "participant": self.participant, "session": self.session, "set": s["name"],
+            "label": self.label or None,
             "set_file": set_file, "set_sha256": s["sha256"], "set_note": s["note"], "set_title": s["title"],
             "status": run.status, "status_note": self.status_note,
             "items_answered": run.n_answered(), "items_total": len(s["items"]),
@@ -499,7 +514,7 @@ class Output:
         }
 
     def save(self, run):
-        rows = run.rows(self.participant, self.session, self.item_set["name"])
+        rows = run.rows(self.participant, self.session, self.item_set["name"], self.label)
         lines = []
 
         class _Sink:
@@ -894,12 +909,13 @@ def main(argv=None, data_dir=DATA_DIR):
         if values is None:
             return 1
         values, problems = validate_args(values["participant"], values["session"], values["set"],
-                                         args.rest_seconds)
+                                         args.rest_seconds, args.label)
         if problems:
             show_error("VAS ratings", "Cannot start the ratings:\n" + "\n".join(problems))
             return 1
     else:
-        values, problems = validate_args(args.participant, args.session, args.set_name, args.rest_seconds)
+        values, problems = validate_args(args.participant, args.session, args.set_name, args.rest_seconds,
+                                         args.label)
         if problems:
             show_error("VAS ratings", "Cannot start the ratings:\n" + "\n".join(problems))
             return 1
@@ -913,7 +929,8 @@ def main(argv=None, data_dir=DATA_DIR):
     root = tk.Tk()
     try:
         output = Output(item_set, values["participant"], values["session"], data_dir=data_dir,
-                        lsl_available=send is not None, screen=screen_info(root, args.windowed))
+                        lsl_available=send is not None, screen=screen_info(root, args.windowed),
+                        label=values["label"])
         run = VasRun(item_set["items"], lsl_clock=lsl_clock, send=send, rest_seconds=values["rest_seconds"])
         output.save(run)
         view = VasView(root, run, output, item_set, windowed=args.windowed)

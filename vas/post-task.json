@@ -1,0 +1,32 @@
+{
+  "_note": "Item questions and anchors decided by the study lead (30 Nov 2026). Rated right after HRD and right after RRST: the Session Runner opens this set when the RA presses Done on those steps (--label after-hrd / after-rrst). Items 1-5: Drug Effects Questionnaire (DEQ) FEEL, HIGH, DISLIKE, LIKE, MORE. Items heart, breathing and stomach: the same wording as rest-body.json. Item order is the order below. The instructions text is a draft, to be confirmed by the study lead. If you add or remove items, also change the number in the instructions.",
+  "title": "State ratings after a task",
+  "instructions": "Please answer twelve short questions about how you feel right now. Click on the line to place the marker, adjust it if you like, then click Continue.",
+  "thank_you": "Thank you.",
+  "items": [
+    {"id": "deq1", "question": "Do you FEEL a drug effect right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "deq2", "question": "Are you HIGH right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "deq3", "question": "Do you DISLIKE any of the effects you are feeling right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "deq4", "question": "Do you LIKE any of the effects you are feeling right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "deq5", "question": "Would you like MORE of the drug you took, right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "heart", "question": "How strongly do you feel your heartbeat right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "breathing", "question": "How strongly do you feel your breathing right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "stomach", "question": "How strongly do you feel sensations in your stomach right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "palms", "question": "My palms feel clammy.",
+     "left_anchor": "Not at all", "right_anchor": "Very much so"},
+    {"id": "pleasantbody", "question": "How pleasant does your body feel right now, such as feeling warm, comfortable, or tingly?",
+     "left_anchor": "No pleasant sensations", "right_anchor": "Very pleasant body sensations"},
+    {"id": "anxious", "question": "How anxious or nervous do you feel right now?",
+     "left_anchor": "No anxiety", "right_anchor": "Severe anxiety or panic"},
+    {"id": "sleepy", "question": "How tired or sleepy do you feel right now?",
+     "left_anchor": "Not tired at all", "right_anchor": "Extremely tired and sleepy"}
+  ]
+}

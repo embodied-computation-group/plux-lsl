@@ -140,7 +140,7 @@ def test_parse_args_no_arguments_opens_dialog_with_default_set():
 def test_validate_args_keeps_leading_zeros():
     values, problems = vr.validate_args(" 0007 ", "1", "rest-body")
     assert problems == [] and values == {"participant": "0007", "session": "1", "set": "rest-body",
-                                         "rest_seconds": 0}
+                                         "rest_seconds": 0, "label": ""}
 
 
 @pytest.mark.parametrize("participant", ["7", "007", "00007", "0000", "abcd", "00 7", "", None])
