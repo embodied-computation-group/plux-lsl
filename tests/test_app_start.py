@@ -244,3 +244,17 @@ def test_physio_app_runs_the_guard_before_its_slow_imports():
         assert guard < src.index(slow), slow
     assert src.index('if __name__ == "__main__":') < guard
 
+
+def test_session_runner_second_copy_exits_without_a_window(monkeypatch):
+    seen = []
+    monkeypatch.setattr(app_start, "single_instance", lambda app: seen.append(app) or False)
+    monkeypatch.setitem(sys.modules, "tkinter", None)   # any window would fail the test
+    assert session_runner.main([]) == 0
+    assert session_runner.main(["--demo"]) == 0
+    assert seen == [app_start.RUNNER, app_start.RUNNER_DEMO]
+
+
+def test_session_runner_check_needs_no_guard(monkeypatch):
+    monkeypatch.setattr(app_start, "single_instance", lambda app: 1 / 0)
+    monkeypatch.setattr(session_runner, "check_cli", lambda name: 0)
+    assert session_runner.main(["--check", "full-battery"]) == 0
