@@ -25,6 +25,7 @@ import datetime
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -36,6 +37,8 @@ STALE_S = 8 * 3600       # a runner file older than this (a runner that crashed 
 START_WAIT_S = 60        # a requested start waits this long for Check signals, then is dropped
 STATUS_EVERY_S = 2       # the recorder rewrites its status file this often
 STATUS_STALE_S = 8       # the runner calls the recorder "not answering" after this long
+REPLACE_TRIES = 5        # write_json: os.replace blocked by a reader (Windows sharing violation) is tried again
+REPLACE_WAIT_S = 0.05    # ... this long apart, then the PermissionError is raised
 
 # The Physio Recorder's recording types (physio_app.PRESETS; a test keeps the two in step):
 # "timed" = fixed minutes behind a fixation screen, stops by itself; "task" = started and stopped by the
@@ -63,12 +66,32 @@ def now_clock():
 
 
 def write_json(path, data):
-    """Atomic write; raises OSError."""
+    """Atomic write; raises OSError. On Windows, os.replace fails with PermissionError while another process
+    has the file open (the other app reading it): tried REPLACE_TRIES times, REPLACE_WAIT_S apart. A write
+    that fails leaves no temp file behind."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    for attempt in range(1, REPLACE_TRIES + 1):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES:
+                _remove(tmp)
+                raise
+            time.sleep(REPLACE_WAIT_S)
+        except OSError:
+            _remove(tmp)
+            raise
+
+
+def _remove(path):
+    try:
+        path.unlink()
+    except OSError:
+        pass
 
 
 def read_json(path):

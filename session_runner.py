@@ -30,6 +30,7 @@ import traceback
 import urllib.parse
 from pathlib import Path
 
+import app_start
 import handoff
 
 ROOT = Path(__file__).resolve().parent
@@ -2167,12 +2168,15 @@ def main(argv=None):
     args.protocol = args.protocol or args.name
     if args.check:
         return check_cli(args.check)
+    if not app_start.single_instance(app_start.RUNNER_DEMO if args.demo else app_start.RUNNER):
+        return 0   # one copy per Windows user: the open one was brought to the front, or a message said so
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except (AttributeError, OSError):
         pass
     import tkinter as tk
     root = tk.Tk()
+    app_start.set_icon(root, app_start.RUNNER_DEMO if args.demo else app_start.RUNNER)
     try:
         app = App(root, args)
     except Exception:  # noqa: BLE001

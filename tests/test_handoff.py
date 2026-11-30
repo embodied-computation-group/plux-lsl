@@ -197,3 +197,55 @@ def test_recorder_set_form_never_touches_the_recording_type_when_none():
     assert calls == ["0007", "1"]
     physio_app.App.set_form(fake, "0007", "1", "RRST")
     assert calls[-2:] == ["RRST", "preset"]
+
+
+def test_write_json_retries_a_replace_blocked_by_a_reader_then_succeeds(tmp_path, monkeypatch):
+    real_replace, calls, sleeps = handoff.os.replace, [], []
+
+    def replace(src, dst):   # Windows: a reader holding recorder.json -> sharing violation, twice
+        calls.append(dst)
+        if len(calls) <= 2:
+            raise PermissionError(5, "Access is denied")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(handoff.os, "replace", replace)
+    monkeypatch.setattr(handoff.time, "sleep", sleeps.append)
+    handoff.write_json(tmp_path / "recorder.json", {"a": 1})
+    assert len(calls) == 3 and sleeps == [handoff.REPLACE_WAIT_S] * 2
+    assert json.loads((tmp_path / "recorder.json").read_text(encoding="utf-8")) == {"a": 1}
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_write_json_gives_up_after_a_few_tries_and_leaves_no_temp_file(tmp_path, monkeypatch):
+    calls, sleeps = [], []
+
+    def replace(src, dst):
+        calls.append(dst)
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(handoff.os, "replace", replace)
+    monkeypatch.setattr(handoff.time, "sleep", sleeps.append)
+    try:
+        handoff.write_json(tmp_path / "recorder.json", {"a": 1})
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("expected PermissionError")
+    assert len(calls) == handoff.REPLACE_TRIES == 5 and len(sleeps) == 4 and handoff.REPLACE_WAIT_S <= 0.1
+    assert not list(tmp_path.iterdir())
+
+
+def test_write_json_does_not_retry_other_errors(tmp_path, monkeypatch):
+    calls = []
+
+    def replace(src, dst):
+        calls.append(dst)
+        raise FileNotFoundError(2, "gone")
+
+    monkeypatch.setattr(handoff.os, "replace", replace)
+    monkeypatch.setattr(handoff.time, "sleep", lambda s: None)
+    try:
+        handoff.write_json(tmp_path / "recorder.json", {"a": 1})
+    except FileNotFoundError:
+        pass
+    assert len(calls) == 1

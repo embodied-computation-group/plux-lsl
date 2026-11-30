@@ -9,7 +9,18 @@ Workflow: 1) Check signals -> fix anything not green.  2) Start recording ->
 participant screen shows instructions; RA presses Space to begin, the
 participant sees a fixation cross for the whole window; Esc twice stops early.
 3) PASS / CHECK summary for the file just saved.
+
+One copy per Windows user: opening it again brings the open window to the front (app_start.py).
 """
+
+if __name__ == "__main__":
+    # Before the slow imports below (a first start can take a minute): a second copy exits here at once,
+    # and the first shows a "starting" window while they run. main() builds the app in that window.
+    import app_start
+    STARTING = app_start.begin(app_start.RECORDER, ("lsl_quiet", "numpy", "pylsl", "matplotlib.figure",
+                                                     "pyxdf", "check_xdf", "monitor", "recorder"))
+else:
+    STARTING = None
 
 import argparse
 import ctypes
@@ -36,6 +47,7 @@ from auto_stop import END_GRACE_S, AutoStop, is_end_marker
 from recorder import (DATA_DIR, LOG_DIR, ROOT, already_recorded_text, app_log_path, labrecorder_log_path,
                       output_path, previous_recording, start_recorder, stop_recorder)
 from task_runs import FormSettle, TaskRuns
+import app_start
 import handoff
 
 # shown name -> file label; minutes (None = task: no fixation screen, runs until the task ends);
@@ -1363,7 +1375,8 @@ def main():
     except (AttributeError, OSError):
         pass
     try:
-        root = tk.Tk()
+        root = (STARTING and STARTING.take_root()) or tk.Tk()   # the starting window becomes the app's
+        app_start.set_icon(root, app_start.RECORDER)
         app = App(root, args)
         root.report_callback_exception = app.tk_error
         threading.excepthook = app.thread_error
