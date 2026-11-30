@@ -35,8 +35,8 @@ def problems_of(raw, root):
 SHORTCUTS = {"hrd": "HRD (Heart Rate Discrimination).lnk", "rrst": "RRST (MATLAB).lnk",
              "effort": "Effort task (dynamometer).lnk"}
 ORDERS = {"physio-hrd-rrst": ["rest", "hrd", "rrst"], "rrst-only": ["rrst"]}   # Desktop-shortcut protocols
-FULL_BATTERY = ["tests", "samples-pre", "administration", "samples-10", "rest-vas", "pvt1", "effort", "samples-60",
-                "pvt2", "hrd", "samples-110", "rrst", "samples-155", "relaxation", "samples-175", "pvt3", "departure"]
+FULL_BATTERY = ["tests", "samples-pre", "administration", "samples-10", "rest-vas", "pvt1", "effort", "samples-60", "hrd",
+                "samples-110", "rrst", "pvt2", "samples-155", "relaxation", "samples-175", "pvt3", "departure"]
 
 
 def test_shipped_protocols_load_and_are_marked_provisional():

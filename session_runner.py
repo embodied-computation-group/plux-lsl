@@ -191,8 +191,9 @@ def validate_protocol(raw, root=ROOT):
         if kind not in ("task", "info"):
             problems.append(f"{where}: \"kind\" must be \"task\" or \"info\" (a checklist step)")
         at = step.get("at")
-        if at is not None and not (isinstance(at, str) and AT_RE.fullmatch(at.strip())):
-            problems.append(f"{where}: \"at\" must look like \"+20 min\", \"-60 min\" or \"+10-15 min\"")
+        if at is not None and not (isinstance(at, str) and 0 < len(at.strip()) <= 40):
+            problems.append(f"{where}: \"at\" must be a short text: \"+20 min\", \"-60 min\", \"+10-15 min\" (a clock "
+                            "time shows after time zero) or e.g. \"after effort\" (shown as it is)")
             at = None
         time_zero = step.get("time_zero", False)
         if not isinstance(time_zero, bool):
@@ -200,15 +201,19 @@ def validate_protocol(raw, root=ROOT):
             time_zero = False
         physio = step.get("physio")
         if physio is not None:
-            if not (isinstance(physio, dict) and not set(physio) - {"recording", "control"}
+            if not (isinstance(physio, dict) and not set(physio) - {"recording", "control", "wait_for_stream"}
                     and physio.get("recording") in handoff.RECORDINGS
-                    and physio.get("control", "task") in handoff.CONTROLS):
+                    and physio.get("control", "task") in handoff.CONTROLS
+                    and re.fullmatch(r"[A-Za-z0-9_-]+", str(physio.get("wait_for_stream", "x")))):
                 problems.append(f"{where}: \"physio\" must be {{\"recording\": one of "
                                 + ", ".join(handoff.RECORDINGS) + ", \"control\": "
-                                + " / ".join(handoff.CONTROLS) + "}")
+                                + " / ".join(handoff.CONTROLS) + ", optional \"wait_for_stream\": an LSL stream name}")
                 physio = None
             else:
-                physio = {"recording": physio["recording"], "control": physio.get("control", "task")}
+                physio = {"recording": physio["recording"], "control": physio.get("control", "task"),
+                          "wait_for_stream": physio.get("wait_for_stream")}
+                if physio["wait_for_stream"] and physio["control"] != "while_running":
+                    problems.append(f"{where}: physio \"wait_for_stream\" works only with control \"while_running\"")
                 need = handoff.CONTROLS[physio["control"]]
                 if handoff.RECORDINGS[physio["recording"]] != need:
                     problems.append(f"{where}: physio control \"{physio['control']}\" needs a {need} recording; "
@@ -803,7 +808,9 @@ STEP_LIST_WIDTH = 250   # the step list on the left of every step screen (fits a
 LEVEL_FG = {"ok": GREEN, "wait": AMBER, "bad": RED}
 TICK_MS = 1000          # the step screen's live lines (task running / ended, Physio Recorder, time zero)
 RUN_DELAY_S = 2         # physio "while_running": the recording starts this long after the launch (the app's
-#                         LSL outlet is online by then, so its markers are in the recording)
+#                         LSL outlet is online by then, so its markers are in the recording) ...
+STREAM_WAIT_S = 10      # ... or, with "wait_for_stream", as soon as that stream is online (at most this long;
+#                         then the recording starts anyway and a warning is logged)
 RUN_MARGIN_S = 3        # ... and stops this long after the launched program has exited
 
 
@@ -1253,7 +1260,11 @@ class App:
                     if code != 0:
                         failed.append((sid, p))
             now = clock()
-            if run and run["state"] == "waiting" and now >= run["at"]:
+            if run and run["state"] == "waiting" and (run["looked"] if run.get("stream") else now >= run["at"]):
+                if run.get("stream") and not run["found"]:
+                    self.session.physio(sid, f"WARNING: the {run['stream']} stream was not online within "
+                                             f"{STREAM_WAIT_S} s ({run.get('error') or 'not found'}): recording "
+                                             f"started anyway; its markers may be missing from the recording")
                 self.start_physio_run(sid, run["id"])
                 run["state"] = "started"
             if run and run["state"] == "started" and p["code"] is not None and now >= run["stop_at"]:
@@ -1456,8 +1467,11 @@ class App:
             run_id = f"{sid}-{n}"
             if physio["control"] == "while_running" and proc is not None:
                 # started by poll_procs once the program's LSL outlet is up; stopped after it exits
-                self.procs[sid]["run"] = {"id": run_id, "state": "waiting",
-                                          "at": now + datetime.timedelta(seconds=RUN_DELAY_S), "stop_at": None}
+                run = {"id": run_id, "state": "waiting", "stream": physio["wait_for_stream"], "looked": False,
+                       "found": None, "at": now + datetime.timedelta(seconds=RUN_DELAY_S), "stop_at": None}
+                self.procs[sid]["run"] = run
+                if run["stream"]:
+                    threading.Thread(target=look_for_stream, args=(run,), daemon=True).start()
             else:   # "start", "start_stop"; "while_running" opened by hand: Done stops it
                 self.start_physio_run(sid, run_id)
         self.update_step_buttons()
@@ -1573,6 +1587,23 @@ class App:
             self.session.event("ERROR", None, f"{exc.__name__}: {value} (details: {where})")
         self.error("Something went wrong", f"The Session Runner hit an unexpected error: {value}\n\n"
                    f"The session log is kept. Details for the researcher: {where}")
+
+
+def find_stream(name, timeout):
+    """True once an LSL stream with this name is online (waits at most timeout seconds)."""
+    import lsl_quiet  # noqa: F401  (must precede pylsl)
+    from pylsl import resolve_byprop
+    return bool(resolve_byprop("name", name, minimum=1, timeout=timeout))
+
+
+def look_for_stream(run, timeout=None):
+    """Background thread for a "while_running" recording: sets run["found"], then run["looked"] (read by
+    the Tk thread's poll_procs, which then starts the recording)."""
+    try:
+        run["found"] = find_stream(run["stream"], STREAM_WAIT_S if timeout is None else timeout)
+    except Exception as e:  # noqa: BLE001  (no LSL here: record anyway, with a warning)
+        run["found"], run["error"] = False, f"could not look for it: {e}"
+    run["looked"] = True
 
 
 def proc_text(p):

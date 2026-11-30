@@ -214,9 +214,9 @@ def test_no_counterbalance_no_order_in_the_log(tmp_path):
 
 def test_info_steps_and_schedule_settings_are_checked(tmp_path):
     text = problems_of(tmp_path, [step("a", kind="info", launch={"command": ["x.exe"]}), step("b", kind="quiz"),
-                                  step("c", at="in 20 minutes"), step("d", time_zero=True),
+                                  step("c", at=""), step("d", time_zero=True),
                                   step("e", time_zero=True), step("f", time_zero="yes")])
-    for expected in ('a "kind": "info" step opens nothing', '"kind" must be "task" or "info"', '"at" must look like',
+    for expected in ('a "kind": "info" step opens nothing', '"kind" must be "task" or "info"', '"at" must be a short text',
                      'only one step can have "time_zero": true', '"time_zero" must be true or false'):
         assert expected in text, expected
 
@@ -224,7 +224,7 @@ def test_info_steps_and_schedule_settings_are_checked(tmp_path):
 def test_at_texts():
     assert [sr.at_minutes(a) for a in ("+20 min", "-60 min", "0 min", "+10\u201315 min", "+10-15 min", "+125min")] == \
         [20, -60, 0, 10, 10, 125]
-    assert sr.at_minutes("soon") is None and sr.at_minutes(None) is None
+    assert sr.at_minutes("after effort") is None and sr.at_minutes(None) is None   # a label: shown as it is
     t0 = datetime.datetime(2026, 12, 1, 10, 22)
     assert sr.scheduled_time("+20 min", t0) == datetime.datetime(2026, 12, 1, 10, 42)
     assert sr.scheduled_time("-60 min", t0) == datetime.datetime(2026, 12, 1, 9, 22)
@@ -269,7 +269,11 @@ def test_exit_codes_and_physio_requests_are_logged(tmp_path):
 
 def test_physio_settings_are_checked(tmp_path):
     assert protocol(tmp_path, [step("hrd", physio={"recording": "HRD"})])["steps"][0]["physio"] == \
-        {"recording": "HRD", "control": "task"}
+        {"recording": "HRD", "control": "task", "wait_for_stream": None}
+    assert "wait_for_stream\" works only with control \"while_running\"" in problems_of(
+        tmp_path, [step("x", physio={"recording": "HRD", "wait_for_stream": "VAS"})])
+    assert '"physio" must be' in problems_of(tmp_path, [step("x", launch={"command": ["x.exe"]}, physio={
+        "recording": "Rest + VAS", "control": "while_running", "wait_for_stream": "my stream"})])
     text = problems_of(tmp_path, [step("a", physio={"recording": "Toaster"}),
                                   step("b", physio={"recording": "HRD", "control": "start"}),
                                   step("c", physio={"recording": "Rest + VAS", "control": "while_running"}),
@@ -345,6 +349,44 @@ def test_while_running_program_that_refuses_never_starts_a_recording(tmp_path, m
     assert "exited with code 1" in app.session.txt_path.read_text(encoding="utf-8")
 
 
+def waiting_run(app, now, proc, stream):
+    app.procs["restvas"] = {"proc": proc, "attempt": app.session.start("restvas"), "returns": "end", "code": None,
+                            "started": now[0], "ended": None,
+                            "run": {"id": "restvas-1", "state": "waiting", "stream": stream, "looked": False,
+                                    "found": None, "at": now[0] + datetime.timedelta(seconds=sr.RUN_DELAY_S),
+                                    "stop_at": None}}
+    return app.procs["restvas"]["run"]
+
+
+def test_recording_waits_for_the_apps_stream_not_a_fixed_delay(tmp_path, monkeypatch):
+    app, now = fake_app(tmp_path, monkeypatch, {"recording": "Rest + VAS", "control": "while_running",
+                                                "wait_for_stream": "VAS"})
+    run = waiting_run(app, now, FakeProc(), "VAS")
+    now[0] += datetime.timedelta(seconds=5)
+    app.poll_procs()
+    assert run["state"] == "waiting"            # still looking for the VAS stream
+    run["found"], run["looked"] = True, True    # what look_for_stream sets once the stream is online
+    app.poll_procs()
+    assert run["state"] == "started" and handoff.read_json(tmp_path / "runner.json")["run"]["id"] == "restvas-1"
+    assert "WARNING" not in app.session.txt_path.read_text(encoding="utf-8")
+
+
+def test_stream_never_online_records_anyway_with_a_warning(tmp_path, monkeypatch):
+    app, now = fake_app(tmp_path, monkeypatch, {"recording": "Rest + VAS", "control": "while_running",
+                                                "wait_for_stream": "VAS"})
+    run = waiting_run(app, now, FakeProc(), "VAS")
+    monkeypatch.setattr(sr, "find_stream", lambda name, timeout: False)
+    sr.look_for_stream(run, timeout=0)
+    app.poll_procs()
+    assert run["state"] == "started"
+    assert "PHYSIO   [restvas] WARNING: the VAS stream was not online within 10 s (not found): recording started " \
+           "anyway" in app.session.txt_path.read_text(encoding="utf-8")
+    run2 = {"stream": "VAS"}
+    monkeypatch.setattr(sr, "find_stream", lambda name, timeout: 1 / 0)
+    sr.look_for_stream(run2, timeout=0)
+    assert run2["looked"] and run2["found"] is False and "could not look for it" in run2["error"]
+
+
 # ---- the full-battery protocol
 
 def test_full_battery_passes_every_value_and_types_nothing():
@@ -370,7 +412,8 @@ def test_full_battery_passes_every_value_and_types_nothing():
     assert vas == {"command": ["C:\\cannabodies\\plux-lsl\\.venv\\Scripts\\pythonw.exe", "vas_ratings.py",
                                "--participant", "0007", "--session", "1", "--set", "rest-body",
                                "--rest-seconds", "300"], "cwd": "C:\\cannabodies\\plux-lsl"}
-    assert by_id["rest-vas"]["physio"] == {"recording": "Rest + VAS", "control": "while_running"}
+    assert by_id["rest-vas"]["physio"] == {"recording": "Rest + VAS", "control": "while_running",
+                                           "wait_for_stream": "VAS"}
     assert by_id["rest-vas"]["at"] == "+10\u201315 min"
     for sid in ("pvt1", "pvt2", "pvt3"):
         assert by_id[sid]["launch"]["pending"] and sr.is_url(by_id[sid]["launch"]["open"])
@@ -382,16 +425,20 @@ def test_full_battery_passes_every_value_and_types_nothing():
 def test_full_battery_schedule():
     p = sr.load_protocol("full-battery")
     assert [s["id"] for s in p["steps"] if s["time_zero"]] == ["administration"]
+    assert [s["id"] for s in p["steps"]] == [
+        "tests", "samples-pre", "administration", "samples-10", "rest-vas", "pvt1", "effort", "samples-60", "hrd",
+        "samples-110", "rrst", "pvt2", "samples-155", "relaxation", "samples-175", "pvt3", "departure"]
     info = [s["id"] for s in p["steps"] if s["kind"] == "info"]
     assert info == ["tests", "samples-pre", "administration", "samples-10", "samples-60", "samples-110",
                     "samples-155", "relaxation", "samples-175", "departure"]
-    ats = [sr.at_minutes(s["at"]) for s in p["steps"] if s["at"]]
+    ats = [sr.at_minutes(s["at"]) for s in p["steps"] if sr.at_minutes(s["at"]) is not None]
     assert ats == sorted(ats) and ats[0] == -60 and ats[-1] == 175
     by_id = {s["id"]: s for s in p["steps"]}
-    assert (by_id["hrd"]["at"], by_id["rrst"]["at"]) == ("+80 min", "+125 min")
+    assert (by_id["hrd"]["at"], by_id["rrst"]["at"], by_id["pvt2"]["at"]) == ("after effort", "after task A",
+                                                                             "after task B")
     assert "Blinding" in by_id["samples-175"]["prompts"] and "Blood: inflammatory cytokines" in by_id["samples-175"]["prompts"]
     even = sr.apply_counterbalance(p, *sr.counterbalance_order(p["counterbalance"], dict(WHO, participant="0008")))
-    assert [(s["id"], s["at"]) for s in even["steps"] if s["id"] in ("hrd", "rrst")] == [("rrst", "+80 min"),
-                                                                                       ("hrd", "+125 min")]
+    assert [(s["id"], s["at"]) for s in even["steps"] if s["id"] in ("hrd", "rrst")] == [("rrst", "after effort"),
+                                                                                       ("hrd", "after task A")]
     for s in p["steps"]:   # nobody is told to type a value that is now passed in
         assert "fill in its dialog" not in s["instructions"].lower() and "type the values" not in s["instructions"].lower()

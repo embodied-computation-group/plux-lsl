@@ -1,5 +1,5 @@
 {
-  "_note": "One visit (all three visits identical). Times are minutes from administration (the time-zero step). HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. PVT launches are pending until the web address is known. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check full-battery",
+  "_note": "One visit (all three visits identical). Times are minutes from administration (the time-zero step); the two interoception tasks and PVT 2 follow the effort task (clock times to come). HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. Each place in the list keeps its \"at\" when the two swap. PVT launches are pending until the web address is known. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check full-battery",
   "name": "Full battery",
   "order_status": "Counterbalance rule PROVISIONAL (participant_parity) - confirm with Micah",
   "log_dir": "logs/session_runner",
@@ -30,7 +30,17 @@
         "Blood: pharmacokinetics",
         "Blood: inflammatory cytokines",
         "Blood: metabolomics",
-        "DEQ", "CAES", "MCQ", "STICSA", "MIE", "PHQ-9", "GAD-7", "PANAS", "CFS", "AES", "BFI-10"
+        "DEQ",
+        "CAES",
+        "MCQ",
+        "STICSA",
+        "MIE",
+        "PHQ-9",
+        "GAD-7",
+        "PANAS",
+        "CFS",
+        "AES",
+        "BFI-10"
       ],
       "launch": null
     },
@@ -55,13 +65,15 @@
       "prompts": [
         "Blood: pharmacokinetics",
         "Blood: metabolomics",
-        "DEQ", "CAES", "STICSA"
+        "DEQ",
+        "CAES",
+        "STICSA"
       ],
       "launch": null
     },
     {
       "id": "rest-vas",
-      "at": "+10\u201315 min",
+      "at": "+10–15 min",
       "title": "Rest (5 min) + body ratings",
       "instructions": "Click 1 Check signals in the Physio Recorder and wait until every channel title is green. Then press Start here: the body ratings app opens with participant and session filled in, and a few seconds later the Physio Recorder starts recording by itself. Click Start in the ratings app: the participant sees a fixation cross for 5 minutes, then answers six sliders. The recording stops by itself a few seconds after the ratings app closes. Press Done when the Physio Recorder's Last recording panel shows PASS.",
       "prompts": [
@@ -73,7 +85,7 @@
         "command": ["C:\\cannabodies\\plux-lsl\\.venv\\Scripts\\pythonw.exe", "vas_ratings.py", "--participant", "{participant}", "--session", "{session}", "--set", "rest-body", "--rest-seconds", "300"],
         "cwd": "C:\\cannabodies\\plux-lsl"
       },
-      "physio": {"recording": "Rest + VAS", "control": "while_running"}
+      "physio": {"recording": "Rest + VAS", "control": "while_running", "wait_for_stream": "VAS"}
     },
     {
       "id": "pvt1",
@@ -83,7 +95,10 @@
       "prompts": [
         "Physio Recorder: 1 Check signals clicked, every channel title green"
       ],
-      "launch": {"open": "https://FILL IN/pvt?participant={participant}&session={session}", "pending": "PVT web address not known yet"},
+      "launch": {
+        "open": "https://FILL IN/pvt?participant={participant}&session={session}",
+        "pending": "PVT web address not known yet"
+      },
       "physio": {"recording": "PVT 1 (web)", "control": "start_stop"}
     },
     {
@@ -110,24 +125,16 @@
       "prompts": [
         "Blood: pharmacokinetics",
         "Blood: metabolomics",
-        "DEQ", "CAES", "MIE", "PANAS"
+        "DEQ",
+        "CAES",
+        "MIE",
+        "PANAS"
       ],
       "launch": null
     },
     {
-      "id": "pvt2",
-      "at": "+60 min",
-      "title": "PVT (2)",
-      "instructions": "Press Start here: the PVT opens in the browser with participant and session in its address, and the Physio Recorder starts recording. Press Done when the PVT says it has finished: that also stops the recording.",
-      "prompts": [
-        "Physio Recorder: 1 Check signals clicked, every channel title green"
-      ],
-      "launch": {"open": "https://FILL IN/pvt?participant={participant}&session={session}", "pending": "PVT web address not known yet"},
-      "physio": {"recording": "PVT 2 (web)", "control": "start_stop"}
-    },
-    {
       "id": "hrd",
-      "at": "+80 min",
+      "at": "after effort",
       "title": "HRD (heart rate discrimination)",
       "instructions": "Click 1 Check signals in the Physio Recorder (it now shows HRD) and wait until every channel title is green. Then press Start here: HRD opens with participant and session filled in (no dialog). Recording starts by itself. Press Done when HRD has finished and the Physio Recorder's Last recording panel shows PASS. If HRD shows an error box (for example: this participant and session already has a folder), read it, press Problem... and tell the researcher.",
       "prompts": [
@@ -148,13 +155,15 @@
       "prompts": [
         "Blood: pharmacokinetics",
         "Blood: metabolomics",
-        "DEQ", "CAES", "STICSA"
+        "DEQ",
+        "CAES",
+        "STICSA"
       ],
       "launch": null
     },
     {
       "id": "rrst",
-      "at": "+125 min",
+      "at": "after task A",
       "title": "RRST (breathing resistance)",
       "instructions": "Click 1 Check signals in the Physio Recorder (it now shows RRST) and wait for green; ask for one or two test breaths through the mouthpiece and check that the Flow trace shows them. Then press Start here: RRST opens in MATLAB with subject ID, session and language passed in (no questions to answer). Recording starts by itself and stops a few seconds after RRST finishes. Press Done when the Last recording panel shows PASS.",
       "prompts": [
@@ -170,6 +179,20 @@
       "physio": {"recording": "RRST"}
     },
     {
+      "id": "pvt2",
+      "at": "after task B",
+      "title": "PVT (2)",
+      "instructions": "Press Start here: the PVT opens in the browser with participant and session in its address, and the Physio Recorder starts recording. Press Done when the PVT says it has finished: that also stops the recording.",
+      "prompts": [
+        "Physio Recorder: 1 Check signals clicked, every channel title green"
+      ],
+      "launch": {
+        "open": "https://FILL IN/pvt?participant={participant}&session={session}",
+        "pending": "PVT web address not known yet"
+      },
+      "physio": {"recording": "PVT 2 (web)", "control": "start_stop"}
+    },
+    {
       "id": "samples-155",
       "kind": "info",
       "at": "+155 min",
@@ -177,7 +200,9 @@
       "instructions": "Tick the blood sample and each questionnaire when it is done, then press Done.",
       "prompts": [
         "Blood: pharmacokinetics",
-        "DEQ", "CAES", "STICSA"
+        "DEQ",
+        "CAES",
+        "STICSA"
       ],
       "launch": null
     },
@@ -199,7 +224,11 @@
       "prompts": [
         "Blood: pharmacokinetics",
         "Blood: inflammatory cytokines",
-        "DEQ", "CAES", "MCQ", "STICSA", "Blinding"
+        "DEQ",
+        "CAES",
+        "MCQ",
+        "STICSA",
+        "Blinding"
       ],
       "launch": null
     },
@@ -211,7 +240,10 @@
       "prompts": [
         "Physio Recorder: 1 Check signals clicked, every channel title green"
       ],
-      "launch": {"open": "https://FILL IN/pvt?participant={participant}&session={session}", "pending": "PVT web address not known yet"},
+      "launch": {
+        "open": "https://FILL IN/pvt?participant={participant}&session={session}",
+        "pending": "PVT web address not known yet"
+      },
       "physio": {"recording": "PVT 3 (web)", "control": "start_stop"}
     },
     {
