@@ -438,9 +438,9 @@ def open_marker_outlet():
     return send, local_clock
 
 
-def write_error(text, log_dir=LOG_DIR):
+def write_error(text, log_dir=None):
     """Append a traceback to logs/vas_ratings/vas-ratings_errors.txt; returns the path (or a note)."""
-    path = Path(log_dir) / "vas-ratings_errors.txt"
+    path = Path(log_dir or LOG_DIR) / "vas-ratings_errors.txt"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a", encoding="utf-8") as f:
