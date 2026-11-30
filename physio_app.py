@@ -763,6 +763,10 @@ class App:
             self.fill_from_runner(d.fill, now)
         if d.start:
             self.start_from_runner(d.start, now)
+        elif d.note and self.state in handoff.EDITABLE and (self.banner_note is None
+                                                            or self.banner_note[0] != d.note):
+            self.banner_note = (d.note, WARN)   # e.g. "... asks to start ...: click 1 Check signals"
+            self.set_banner(self.banner.cget("text").split("\n")[-1], self.banner.cget("fg"))
         if d.stop:
             log.info("Session Runner: stop %s (Done pressed in the runner)", d.stop)
             self.banner_note = ("Recording stopped by the Session Runner (Done was pressed there).", OK)
