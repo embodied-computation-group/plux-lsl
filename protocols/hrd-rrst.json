@@ -1,0 +1,45 @@
+{
+  "_note": "Tasks only: HRD, then RRST. No checklist, questionnaire or sample steps (surveys are entered elsewhere). Fixed order, as in the visit timeline; to counterbalance instead, add \"counterbalance\": {\"steps\": [\"hrd\", \"rrst\"], \"rule\": \"participant_parity\"}. Every task gets participant and session from the Session Runner (no dialog to fill in), and so does the Physio Recorder. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check hrd-rrst",
+  "name": "HRD, RRST",
+  "order_status": "Fixed order HRD -> RRST (visit timeline) PROVISIONAL - confirm with Micah",
+  "log_dir": "logs/session_runner",
+  "devices": ["physio_recorder", "rrst_teensy", "sensorbridge"],
+  "participant_digits_only": true,
+  "language": "english",
+  "steps": [
+    {
+      "id": "hrd",
+      "title": "HRD (heart rate discrimination)",
+      "instructions": "Press Start: HRD opens and records by itself. Press Done when HRD has finished and the Physio Recorder shows PASS.",
+      "more": "Participant and session are passed in (no dialog). If HRD shows an error box (for example: this participant and session already has a folder), read it, press Problem... and tell the researcher.",
+      "prompts": [
+        "Hub off the charger and switched on",
+        "Belt (port 1) and ECG electrodes (port 2) on the participant",
+        "Physio Recorder shows HRD: 1 Check signals, all channels green"
+      ],
+      "launch": {
+        "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "hrd_launcher.py", "--participant", "{participant}", "--session", "{session}", "--signal", "plux", "--language", "{language}", "--response", "mouse"],
+        "cwd": "C:\\cannabodies\\cardioception"
+      },
+      "physio": {"recording": "HRD", "control": "task"}
+    },
+    {
+      "id": "rrst",
+      "title": "RRST (breathing resistance)",
+      "instructions": "Press Start: RRST opens in MATLAB and records by itself. Press Done when RRST has finished and the Physio Recorder shows PASS.",
+      "more": "Subject ID, session and language are passed in (no questions to answer). The recording stops a few seconds after RRST finishes.",
+      "prompts": [
+        "RRST device and SensorBridge plugged in",
+        "Tube in, wedge parked",
+        "Flow sensor arrow points toward the participant",
+        "Physio Recorder shows RRST: 1 Check signals, all channels green",
+        "Test breaths (1-2) through the mouthpiece show in the Flow trace"
+      ],
+      "launch": {
+        "command": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:\\cannabodies\\launchers\\Start-RRST.ps1", "-Participant", "{participant}", "-Session", "{session}", "-Language", "e"],
+        "returns": "started"
+      },
+      "physio": {"recording": "RRST", "control": "task"}
+    }
+  ]
+}

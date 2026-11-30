@@ -34,7 +34,7 @@ def problems_of(raw, root):
 
 SHORTCUTS = {"hrd": "HRD (Heart Rate Discrimination).lnk", "rrst": "RRST (MATLAB).lnk",
              "effort": "Effort task (dynamometer).lnk"}
-ORDERS = {"physio-hrd-rrst": ["rest", "hrd", "rrst"], "rrst-only": ["rrst"]}
+ORDERS = {"physio-hrd-rrst": ["rest", "hrd", "rrst"], "hrd-rrst": ["hrd", "rrst"], "rrst-only": ["rrst"]}
 FULL_BATTERY = ["tests", "samples-pre", "administration", "samples-10", "rest-vas", "pvt1", "effort", "samples-60", "hrd",
                 "samples-110", "rrst", "pvt2", "samples-155", "relaxation", "samples-175", "pvt3", "departure"]
 
@@ -68,6 +68,7 @@ def test_smaller_protocols_launch_like_the_full_battery():
     assert sr.load_protocol("physio-hrd-rrst")["counterbalance"] == {"steps": ["hrd", "rrst"],
                                                                       "rule": "participant_parity"}
     assert sr.load_protocol("rrst-only")["counterbalance"] is None
+    assert sr.load_protocol("hrd-rrst")["counterbalance"] is None   # tasks only, fixed order
 
 
 def test_shipped_protocols_name_no_site():
