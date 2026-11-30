@@ -636,6 +636,11 @@ class Session:
         """Step ids in the order they were first started (the protocol's order is only the default)."""
         return [e["step"] for e in self.events if e["event"] == "START"]
 
+    def started_out_of_order(self):
+        """True when the steps were first started in another order than the protocol's."""
+        order = self.run_order()
+        return order != [s["id"] for s in self.steps if s["id"] in order]
+
     def completion(self):
         """The end reason for the end screen: says which steps are not finished, whatever order they ran in."""
         missing = self.open_steps()
@@ -1715,6 +1720,7 @@ class App:
             else:   # "start", "start_stop"; "while_running" opened by hand: Done stops it
                 self.start_physio_run(sid, run_id)
         self.update_step_buttons()
+        self.body.focus_set()   # off Start: a stray Enter / Space while the task runs presses nothing
 
     def step_done(self):
         step = self.protocol["steps"][self.index]
@@ -1804,8 +1810,8 @@ class App:
         table.pack(side="left", fill="x", expand=True)
         titles = {s["id"]: s["title"] for s in self.protocol["steps"]}
         order = self.session.run_order()
-        if order:
-            self.label(self.body, "Order the steps were started in: " + ",  ".join(titles[i] for i in order))
+        if self.session.started_out_of_order():   # the protocol's order needs no line (end screen fits 768 px)
+            self.label(self.body, "Started out of the protocol's order: " + ",  ".join(titles[i] for i in order))
         problems = [r for r in self.session.summary() if r[1] in (PROBLEM, SKIPPED, NOT_STARTED, STARTED)]
         if problems:
             self.label(self.body, "Some steps were not done: tell the researcher (the log has the details).", BOLD,

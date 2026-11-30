@@ -575,3 +575,16 @@ def test_one_primary_button_per_screen_state():
     assert sr.primary_action(task, state(sr.STARTED), {"code": 2}) is None
     assert sr.primary_action(task, state(sr.STARTED), None) == "done"     # web page / opened by hand
     assert sr.primary_action(task, state(sr.DONE)) is None and sr.primary_action(task, state(sr.SKIPPED)) is None
+
+
+def test_end_screen_names_the_order_only_when_it_was_not_the_protocols(tmp_path):
+    s = four_step_session(tmp_path)              # rest, hrd, rrst, effort
+    for sid in ("rest", "hrd"):
+        s.start(sid)
+        s.done(sid)
+    s.start("hrd")                                # a repeat is not a new start
+    assert s.started_out_of_order() is False
+    s.start("effort")                             # rrst not started yet: a left-out step is not a different order
+    assert s.started_out_of_order() is False
+    s.start("rrst")                               # now rrst came after effort
+    assert s.started_out_of_order() is True
