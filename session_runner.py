@@ -448,8 +448,8 @@ def launch_problem(launch):
         return None
     pending = launch_pending(launch)
     if pending:
-        return (f"This step cannot be opened from here yet ({pending}). Open the task by hand if the researcher "
-                "has told you how, or Skip step... with a reason.")
+        return (f"This step cannot be opened from here yet ({pending}). Open it by hand if the researcher has "
+                "told you how, or Skip... with a reason.")
     values = [launch.get("open", "")] + list(launch.get("command", [])) + [launch.get("cwd", "")]
     if any(PLACEHOLDER in v for v in values):
         return ("This step's launch target has not been set up on this laptop yet (protocol file says "
@@ -781,6 +781,61 @@ def primary_action(step, state, proc=None):
     return "done" if proc["code"] == 0 else None
 
 
+CONTROL_TEXT = {   # behind More... on a physio step
+    "task": "The task's own triggers start and stop the recording.",
+    "start": "Start here starts the recording (once 1 Check signals is done in the Physio Recorder); it stops "
+             "by itself when its time is up.",
+    "start_stop": "Start here starts the recording (once 1 Check signals is done in the Physio Recorder); Done "
+                  "here stops it.",
+    "while_running": "Start here opens the program, and the recording starts a few seconds later (once 1 Check "
+                     "signals is done in the Physio Recorder); it stops by itself a few seconds after the "
+                     "program closes.",
+}
+
+
+def physio_note(step, who, demo=False):
+    """One line on a physio step: what the Physio Recorder does. Demo mode: what it would do in a real session
+    (nothing is sent to it in demo mode). None for a step without physio."""
+    physio = step.get("physio")
+    if not physio:
+        return None
+    rec = physio["recording"]
+    task = rec if re.fullmatch(r"[A-Za-z0-9]+", rec) else "the task"
+    what = {"task": f"starts recording when {task} starts",
+            "start": "starts recording at Start; it stops when its time is up",
+            "start_stop": "records from Start until Done",
+            "while_running": "records from a few seconds after Start until the program closes"}[physio["control"]]
+    text = f"the Physio Recorder fills in {who['participant']} / {who['session']} / {rec} and {what}."
+    return "Real session: " + text if demo else text[0].upper() + text[1:]
+
+
+def recorder_pill(status, fresh, session_id, seq, link_error=None):
+    """(pill text, level, detail) for the recorder pill at the top: a few words in the pill; the detail (the
+    recorder's own line, or what to do) goes under the step. level: ok / wait / bad."""
+    if link_error:
+        return ("Recorder: values NOT sent", "bad",
+                f"Values NOT sent to the Physio Recorder ({link_error}). Type them into it by hand.")
+    if status is None or not fresh:
+        return ("Recorder: not answering \u2014 is it open?", "bad",
+                "Open the Physio Recorder from the desktop. If it still does not answer, type the values into it "
+                "by hand.")
+    if status.get("session_id") != session_id or (status.get("applied_seq") or 0) < seq:
+        return "Recorder: picking up the values ...", "wait", ""
+    text, note = status.get("text") or "", status.get("note")
+    if note:
+        return "Recorder: needs you", "wait", note + ("\n" + text if text else "")
+    return "Recorder: has the values", "ok", text
+
+
+def demo_pill(step, status=None, running=False):
+    """(pill text, level) in demo mode: what the real recorder would show. Recording while a physio step's task
+    runs (or from Start to Done for a recording started here), else holding the values."""
+    physio = (step or {}).get("physio")
+    if physio and status == STARTED and (running or physio["control"] in ("start", "start_stop")):
+        return f"Recorder (demo): recording {physio['recording']}", "ok"
+    return "Recorder (demo): has the values", "ok"
+
+
 # ---------------------------------------------------------------- command-line check (no window)
 
 def check_cli(name):
@@ -827,6 +882,10 @@ def check_cli(name):
 FONT = ("Segoe UI", 12)
 BOLD = ("Segoe UI", 12, "bold")
 BIG = ("Segoe UI", 18, "bold")
+TITLE = ("Segoe UI", 20, "bold")          # the step title
+HEADER_FONT = ("Segoe UI", 14, "bold")    # participant / session / RA line
+AT_FONT = ("Segoe UI", 15, "bold")        # the step's scheduled time
+PILL_FONT = ("Segoe UI", 11, "bold")
 HUGE = ("Segoe UI", 20, "bold")
 SMALL = ("Segoe UI", 10)
 SMALL_BOLD = ("Segoe UI", 10, "bold")
@@ -834,6 +893,9 @@ GREEN, RED, GREY, AMBER = "#1a7f37", "#c62828", "#666666", "#b26a00"
 TYPE_BG = "#fff6cc"
 PASSED_BG = "#e6f4ea"   # the green "nothing to type" box
 CURRENT_BG = "#d6e4f5"
+HEADER_BG = "#e8eef7"
+AT_FG, AT_BG = "#1a4f8f", "#dbe7f6"
+PILL_BG = {"ok": "#1a7f37", "wait": "#b26a00", "bad": "#c62828"}
 LINK_FG = "#1a5fb4"
 MORE_BG = "#f1f3f6"     # the opened More... box
 MORE, LESS = "More…", "Less"
@@ -873,7 +935,7 @@ class App:
         self.tick_error = False
         root.title("Session Runner" + (" (DEMO)" if args.demo else ""))
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        w, h = min(1100, int(sw * 0.9)), int(sh * 0.85)
+        w, h = min(1240, int(sw * 0.92)), int(sh * 0.85)
         top = (sh - h) // 4
         if sh < 900:   # a 768-pixel laptop screen: every pixel of height, above the taskbar
             h, top = sh - 100, 0
@@ -881,9 +943,15 @@ class App:
         self.wrap = w - 60
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.bind_all("<MouseWheel>", self.on_wheel)
-        self.header = tk.Label(root, font=BIG, anchor="w", justify="left", padx=12, pady=6, bg="#e8eef7",
-                               wraplength=w - 30)   # the time since administration wraps, never cut off
-        self.header.pack(fill="x")
+        bar = tk.Frame(root, bg=HEADER_BG)
+        bar.pack(fill="x")
+        if args.demo:
+            tk.Label(bar, text="DEMO", font=PILL_FONT, fg="white", bg=AMBER, padx=10,
+                     pady=3).pack(side="left", padx=(12, 0))
+        self.pill = tk.Label(bar, font=PILL_FONT, fg="white", padx=12, pady=3)   # the Physio Recorder's state
+        self.header = tk.Label(bar, font=HEADER_FONT, anchor="w", justify="left", padx=12, pady=9, bg=HEADER_BG,
+                               wraplength=w - 420)   # the time since administration wraps, never cut off
+        self.header.pack(side="left", fill="x", expand=True)
         self.body = ttk.Frame(root, padding=14)
         self.body.pack(fill="both", expand=True)
         self.show_start()
@@ -898,19 +966,69 @@ class App:
         self.update_header()
 
     def update_header(self):
-        demo = "DEMO MODE (nothing real is started)   " if self.args.demo else ""
+        self.update_recorder()
         if self.session is None:
-            self.header.config(text=demo + "Session Runner", fg="black")
+            self.header.config(text="Session Runner" + ("  (demo: nothing real is started)" if self.args.demo
+                                                        else ""), fg="black")
             return
         w = self.session.who
-        text = f"{demo}Participant  {w['participant']}     Session  {w['session']}     RA  {w['initials']}"
+        text = f"Participant  {w['participant']}    Session  {w['session']}    RA  {w['initials']}"
         tz = self.session.time_zero
         if tz is not None:
-            text += f"     Since administration  {elapsed_text(tz, clock())}  (at {tz:%H:%M})"
+            text += f"    Since administration  {elapsed_text(tz, clock())}  (at {tz:%H:%M})"
         if self.session.log_error:
             text += "\n" + self.session.log_error
         if self.header.cget("text") != text:
             self.header.config(text=text, fg=RED if self.session.log_error else "black")
+
+    def recorder_view(self):
+        """(pill text, level, detail), or None when this session hands nothing to the Physio Recorder."""
+        if self.session is None or not any(s["physio"] for s in self.protocol["steps"]):
+            return None
+        if self.args.demo:   # simulated: nothing is sent in demo mode
+            step = status = None
+            running = False
+            if self.on_step_screen():
+                step = self.protocol["steps"][self.index]
+                status = self.session.step(step["id"])["status"]
+                proc = self.current_proc(step["id"])
+                running = proc is not None and proc["code"] is None
+            return demo_pill(step, status, running) + ("",)
+        if self.link is None:
+            return None
+        status, fresh = handoff.recorder_status()
+        return recorder_pill(status, fresh, self.session.session_id, self.link.data["seq"], self.link.error)
+
+    def update_recorder(self):
+        """The pill at the top, and the detail line on a step screen."""
+        view = self.recorder_view()
+        if view is None:
+            self.pill.pack_forget()
+            return
+        text, level, detail = view
+        if self.pill.cget("text") != text or self.pill.cget("bg") != PILL_BG[level]:
+            self.pill.config(text=text, bg=PILL_BG[level])
+        if not self.pill.winfo_ismapped():
+            self.pill.pack(side="right", padx=12, before=self.header)
+        if self.physio_line is not None and self.physio_line.winfo_exists():
+            step = self.protocol["steps"][self.index]
+            show = detail if (step["physio"] or level != "ok") else ""
+            self.set_line(self.physio_line, show, LEVEL_FG[level] if level != "ok" else GREY)
+
+    def status_line(self, parent, font=BOLD, wrap=None):
+        """A line under the step that takes no space while it is empty (set_line fills it)."""
+        holder = self.tk.Frame(parent)
+        holder.pack(fill="x", anchor="w")
+        lab = self.tk.Label(holder, text="", font=font, anchor="w", justify="left", wraplength=wrap or self.wrap)
+        return lab
+
+    def set_line(self, lab, text, fg="black"):
+        if lab.cget("text") != text or lab.cget("fg") != fg:
+            lab.config(text=text, fg=fg)
+        if text and not lab.winfo_ismapped():
+            lab.pack(fill="x", anchor="w", pady=2)
+        elif not text and lab.winfo_ismapped():
+            lab.pack_forget()
 
     def label(self, parent, text, font=FONT, fg="black", wrap=None, **kw):
         lab = self.tk.Label(parent, text=text, font=font, fg=fg, anchor="w", justify="left",
@@ -969,9 +1087,8 @@ class App:
     def show_start(self):
         tk, ttk = self.tk, self.ttk
         self.clear()
-        self.label(self.body, "New session", BIG)
-        self.label(self.body, "Fill in all three, then click Next. They are shown on every screen after this, "
-                              "and passed to the tasks: you do not type them again.", fg=GREY)
+        self.label(self.body, "New session", TITLE)
+        self.label(self.body, "Type these once: the tasks and the Physio Recorder get them from here.", fg=GREY)
         form = ttk.Frame(self.body, padding=(0, 10))
         form.pack(anchor="w")
         names = protocol_names()
@@ -989,8 +1106,8 @@ class App:
             w.grid(row=r, column=1, sticky="w", pady=6)
             if r == 1:
                 w.focus_set()
-        self.label(self.body, "Participant ID: exactly 4 digits (e.g. 0007) when the session includes RRST; "
-                              "otherwise letters and digits. Session: a number (1, 2, ...).", fg=GREY)
+        self.label(self.body, "Participant: 4 digits (e.g. 0007) when the session includes RRST. "
+                              "Session: 1, 2, ...", fg=GREY)
         self.order_choice = tk.IntVar(value=-1)
         self.order_box = ttk.Frame(self.body)
         self.order_box.pack(fill="x", anchor="w")
@@ -1086,8 +1203,8 @@ class App:
     def show_devices(self):
         ttk = self.ttk
         self.clear()
-        self.label(self.body, "Device check", BIG)
-        self.label(self.body, "Every light should be green. Fix a red one (the line says how), then Check again.",
+        self.label(self.body, "Device check", TITLE)
+        self.label(self.body, "All green: Continue. A red light: fix it (the line says how), then Check again.",
                    fg=GREY)
         self.dev_frame = ttk.Frame(self.body, padding=(0, 8))
         self.dev_frame.pack(fill="x")
@@ -1176,19 +1293,22 @@ class App:
             self.show_step_list()
             wrap = self.wrap - STEP_LIST_WIDTH - 20
         main = self.scroll_area(self.body)
-        title_row = ttk.Frame(main)   # "Step 2 of 4" beside the title: one line less on a 768-pixel screen
-        title_row.pack(fill="x", pady=(0, 2))
-        where = f"Step {index + 1} of {len(self.protocol['steps'])}"
+        title_row = tk.Frame(main)   # the time beside the title: one line less on a 768-pixel screen
+        title_row.pack(fill="x", pady=(0, 4))
+        right = tk.Frame(title_row)
+        right.pack(side="right", anchor="ne", padx=(16, 0))
+        tk.Label(right, text=f"Step {index + 1} of {len(self.protocol['steps'])}", font=SMALL, fg=GREY).pack(
+            anchor="e")
         if step["at"]:
             when = scheduled_time(step["at"], self.session.time_zero)
-            where += f"\nScheduled {step['at']}" + (f" (about {when:%H:%M})" if when else "")
-        tk.Label(title_row, text=where, font=FONT, fg=GREY, justify="right").pack(side="right", anchor="n",
-                                                                                padx=(12, 0))
-        tk.Label(title_row, text=step["title"], font=BIG, anchor="w", justify="left", wraplength=wrap - 200).pack(
+            tk.Label(right, text=step["at"] + (f"  \u00b7  about {when:%H:%M}" if when else ""), font=AT_FONT,
+                     fg=AT_FG, bg=AT_BG, padx=10, pady=2).pack(anchor="e", pady=(2, 0))
+        tk.Label(title_row, text=step["title"], font=TITLE, anchor="w", justify="left", wraplength=wrap - 300).pack(
             side="left", fill="x")
         self.label(main, step["instructions"], wrap=wrap)
-        if step["more"]:
-            self.more_toggle(main, step["more"], wrap)
+        more = "\n\n".join(m for m in (step["more"], CONTROL_TEXT.get((step["physio"] or {}).get("control"))) if m)
+        if more:
+            self.more_toggle(main, more, wrap)
         ticks = self.ticks.setdefault(step["id"], [tk.BooleanVar() for _ in step["prompts"]])
         self.btn_tick_all = None
         if step["prompts"]:
@@ -1213,19 +1333,18 @@ class App:
                     row=r, column=1, sticky="w")
         passed = self.passed_lines(step)
         if passed:
-            box = tk.Frame(main, bg=PASSED_BG, padx=12, pady=6, highlightthickness=1, highlightbackground=GREEN)
-            box.pack(fill="x", pady=(10, 4))
+            box = tk.Frame(main, bg=PASSED_BG, padx=12, pady=5, highlightthickness=1, highlightbackground=GREEN)
+            box.pack(fill="x", pady=(10, 2))
             for text, font in passed:
                 tk.Label(box, text=text, font=font, bg=PASSED_BG, anchor="w", justify="left",
                          wraplength=wrap - 40).pack(fill="x", anchor="w")
         problem = launch_problem(step["launch"])
         if problem:
             self.label(main, problem, BOLD, fg=AMBER if launch_pending(step["launch"]) else RED, wrap=wrap)
-        if step["physio"]:
-            self.physio_line = self.label(main, "", BOLD, wrap=wrap)
-        self.proc_line = self.label(main, "", BOLD, wrap=wrap)
-        self.step_status = self.label(main, "", BOLD, wrap=wrap)
-        self.step_status.pack_configure(pady=(6, 0))
+        tk.Frame(main, height=6).pack(fill="x")
+        self.physio_line = self.status_line(main, SMALL, wrap)
+        self.proc_line = self.status_line(main, BOLD, wrap)
+        self.step_status = self.status_line(main, BOLD, wrap)
         self.btn_back = self.button(buttons, "<  Back", self.step_back)
         self.btn_back.pack(side="left", padx=(0, 24))
         self.btn_start = self.button(buttons, "Start", self.step_start)
@@ -1294,20 +1413,11 @@ class App:
         lines = []
         w = self.session.who
         if passes_values(step) and not step["type_into_task"]:
-            lines.append(("Nothing to type: the task gets participant "
-                          f"{w['participant']} and session {w['session']} from here.", BOLD))
-        physio = step["physio"]
-        if physio:
-            how = {"task": "Recording starts and stops by itself with the task.",
-                   "start": "Start here starts the recording (after 1 Check signals in the Physio Recorder); it "
-                            "stops by itself when its time is up.",
-                   "start_stop": "Start here starts the recording (after 1 Check signals in the Physio Recorder); "
-                                 "Done here stops it.",
-                   "while_running": "Start here opens the task, and the recording starts a few seconds later "
-                                    "(after 1 Check signals in the Physio Recorder); it stops by itself a few seconds "
-                                    "after the task closes."}[physio["control"]]
-            lines.append((f"Physio Recorder: participant, session and the recording {physio['recording']} are "
-                          f"filled in from here. {how}", FONT))
+            lines.append((f"Nothing to type: participant {w['participant']} and session {w['session']} go to the "
+                          "task.", BOLD))
+        note = physio_note(step, w, self.args.demo)
+        if note:
+            lines.append((note, FONT))
         return lines
 
     def update_step_buttons(self):
@@ -1352,7 +1462,7 @@ class App:
                            "Start again once it is fixed, or Next to go on.")), RED
         else:
             text, fg = f"Skipped: {state['notes'][-1][len('skipped: '):]}.", GREY
-        self.step_status.config(text=text, fg=fg)
+        self.set_line(self.step_status, text, fg)
         self.update_live_lines()
         self.refresh_step_list()
         self.update_header()
@@ -1429,20 +1539,7 @@ class App:
         attempts = self.session.step(step["id"])["attempts"]
         p = self.procs.get(step["id"])
         text, fg = proc_text(p) if p and attempts and attempts[-1]["n"] == p["attempt"] else ("", "black")
-        if self.proc_line.cget("text") != text:
-            self.proc_line.config(text=text, fg=fg)
-        if self.physio_line is not None and self.physio_line.winfo_exists():
-            if self.args.demo:
-                text, level = "DEMO MODE: nothing is sent to the Physio Recorder.", "wait"
-            elif self.link is None:
-                text, level = "", "ok"
-            else:
-                status, fresh = handoff.recorder_status()
-                text, level = handoff.describe_status(status, fresh, self.session.session_id, self.link.data["seq"])
-                if self.link.error:
-                    text, level = f"Values NOT sent to the Physio Recorder: {self.link.error}", "bad"
-            if self.physio_line.cget("text") != text:
-                self.physio_line.config(text=text, fg=LEVEL_FG[level])
+        self.set_line(self.proc_line, text, fg)
 
     def scroll_area(self, parent):
         """A frame that gets a scroll bar only when its content is taller than the window (a step with many
@@ -1679,7 +1776,7 @@ class App:
         self.set_button(close, primary=True)
         close.pack(side="left")
         close.focus_set()
-        self.label(self.body, "Session finished", BIG)
+        self.label(self.body, "Session finished", TITLE)
         d = self.session.devices or {}
         dev = "all green" if d.get("all_ok") else f"continued without all green: {d.get('skip_reason')}"
         self.label(self.body, f"Started {self.session.started:%H:%M}, finished {self.session.ended:%H:%M}. "
@@ -1767,19 +1864,16 @@ def proc_text(p):
     started = p["started"].strftime("%H:%M")
     launcher = p["returns"] == "started"
     if p["code"] is None:
-        return ((f"Launcher running (opened at {started}): the task is being started ..." if launcher else
+        return ((f"Starting the task (launcher opened at {started}) ..." if launcher else
                  f"Task running (opened at {started})."), AMBER)
     ended = p["ended"].strftime("%H:%M")
     if p["code"] == 0:
-        return ((f"The launcher started the task at {ended} (exit code 0). The task runs in its own window: press "
-                 "Done when it has finished." if launcher else
-                 f"Task program closed at {ended} (exit code 0). Press Done if the task finished; Problem... if "
-                 "it did not."), GREEN)
-    return ((f"The launcher REFUSED to start the task (exit code {p['code']}, at {ended}). Read its message (wrong "
-             "values? device not plugged in?), press Problem... to note it, fix it, then Start again (repeat)."
-             if launcher else
+        return ((f"The launcher started the task at {ended}. Press Done when the task has finished." if launcher
+                 else f"Task closed at {ended} (exit code 0). If it finished, press Done."), GREEN)
+    return ((f"The launcher REFUSED to start the task (exit code {p['code']}, at {ended}). Read its message, press "
+             "Problem..., fix it, then Start again." if launcher else
              f"The task did not start or ended with an ERROR (exit code {p['code']}, at {ended}). Read its message, "
-             "press Problem... to note what happened, and Start again (repeat) once it is fixed."), RED)
+             "press Problem..., then Start again once it is fixed."), RED)
 
 
 def write_error(text, log_dir=None):

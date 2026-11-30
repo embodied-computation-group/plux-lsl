@@ -136,7 +136,7 @@ def test_proc_text_for_a_task_and_a_launcher():
     p = {"started": t, "ended": None, "code": None, "returns": "end"}
     assert sr.proc_text(p) == ("Task running (opened at 10:00).", sr.AMBER)
     p.update(code=0, ended=t)
-    assert sr.proc_text(p)[0].startswith("Task program closed at 10:00 (exit code 0)")
+    assert sr.proc_text(p)[0].startswith("Task closed at 10:00 (exit code 0)")
     p.update(code=1)
     assert "ERROR (exit code 1" in sr.proc_text(p)[0] and sr.proc_text(p)[1] == sr.RED
     p.update(returns="started", code=0)
@@ -445,3 +445,42 @@ def test_full_battery_schedule():
                                                                                        ("hrd", "after task A")]
     for s in p["steps"]:   # nobody is told to type a value that is now passed in
         assert "fill in its dialog" not in s["instructions"].lower() and "type the values" not in s["instructions"].lower()
+
+
+# ---- the recorder pill and the demo's recorder simulation
+
+def test_recorder_pill_says_it_in_a_few_words():
+    fresh = {"session_id": "s1", "applied_seq": 3, "text": "Participant 0007, Session 1, Recording HRD. Checking ...",
+             "note": None}
+    assert sr.recorder_pill(None, False, "s1", 3) [:2] == ("Recorder: not answering — is it open?", "bad")
+    assert sr.recorder_pill(fresh, False, "s1", 3)[1] == "bad"                     # an old status file
+    assert sr.recorder_pill(fresh, True, "s1", 4)[:2] == ("Recorder: picking up the values ...", "wait")
+    assert sr.recorder_pill(fresh, True, "other", 3)[1] == "wait"                  # another session's values
+    assert sr.recorder_pill(fresh, True, "s1", 3) == ("Recorder: has the values", "ok", fresh["text"])
+    note = dict(fresh, note="The Session Runner asks to start RRST: click 1 Check signals")
+    text, level, detail = sr.recorder_pill(note, True, "s1", 3)
+    assert (text, level) == ("Recorder: needs you", "wait") and detail.startswith("The Session Runner asks")
+    assert sr.recorder_pill(fresh, True, "s1", 3, link_error="disk full")[:2] == ("Recorder: values NOT sent", "bad")
+    for pill in (sr.recorder_pill(None, False, "s1", 3), sr.recorder_pill(fresh, True, "s1", 3)):
+        assert len(pill[0]) <= 40
+
+
+def test_demo_simulates_the_recorder_and_says_what_a_real_session_does():
+    full = {s["id"]: s for s in sr.load_protocol("full-battery", demo=True)["steps"]}
+    who = {"participant": "0007", "session": "1"}
+    assert sr.physio_note(full["hrd"], who, demo=True) == (
+        "Real session: the Physio Recorder fills in 0007 / 1 / HRD and starts recording when HRD starts.")
+    assert sr.physio_note(full["hrd"], who) == "The Physio Recorder fills in 0007 / 1 / HRD and starts recording " \
+                                               "when HRD starts."
+    assert "records from Start until Done" in sr.physio_note(full["pvt1"], who, demo=True)
+    assert "until the program closes" in sr.physio_note(full["rest-vas"], who, demo=True)
+    assert "when the task starts" in sr.physio_note(full["effort"], who)
+    assert sr.physio_note(full["samples-10"], who, demo=True) is None
+    rest = sr.load_protocol("physio-hrd-rrst")["steps"][0]
+    assert "starts recording at Start; it stops when its time is up" in sr.physio_note(rest, who)
+    assert sr.demo_pill(None) == ("Recorder (demo): has the values", "ok")
+    assert sr.demo_pill(full["hrd"], sr.NOT_STARTED) == ("Recorder (demo): has the values", "ok")
+    assert sr.demo_pill(full["hrd"], sr.STARTED, running=True) == ("Recorder (demo): recording HRD", "ok")
+    assert sr.demo_pill(full["hrd"], sr.STARTED, running=False)[0] == "Recorder (demo): has the values"
+    assert sr.demo_pill(full["pvt1"], sr.STARTED)[0] == "Recorder (demo): recording PVT 1 (web)"
+
