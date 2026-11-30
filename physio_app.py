@@ -2,7 +2,8 @@
 
 Start it from the desktop shortcut, or:
     .venv\\Scripts\\pythonw.exe physio_app.py [--sub 01 --ses 1 --recording restbaseline --minutes 15]
-The optional arguments pre-fill the form (for a future experiment runner).
+The optional arguments pre-fill the form. The Session Runner fills it in through handoff.py instead
+(logs/session_link/runner.json; never while a recording starts, runs or is saved).
 
 Workflow: 1) Check signals -> fix anything not green.  2) Start recording ->
 participant screen shows instructions; RA presses Space to begin, the
