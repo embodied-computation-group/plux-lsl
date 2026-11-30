@@ -35,21 +35,28 @@ from auto_stop import END_GRACE_S, AutoStop, is_end_marker
 from recorder import (DATA_DIR, LOG_DIR, ROOT, already_recorded_text, app_log_path, labrecorder_log_path,
                       output_path, previous_recording, start_recorder, stop_recorder)
 from task_runs import FormSettle, TaskRuns
+import handoff
 
 # shown name -> file label; minutes (None = task: no fixation screen, runs until the task ends);
 # the task's LSL marker stream that must be online before recording starts; whether the
 # RRST airflow sensor ("Flow" stream) is expected; and for tasks, the prefix of the task's
 # end marker (compared with the start of the marker's first word; the recording then stops
-# by itself, END_GRACE_S later).
+# by itself, END_GRACE_S later). minutes None and markers None: a task without markers (a web task in the
+# browser): no fixation screen, runs until Stop recording (or the Session Runner's Done).
+# handoff.RECORDINGS lists the same names for the Session Runner (a test keeps them in step).
 PRESETS = {
     "Rest - baseline": {"task": "restbaseline", "minutes": 15, "markers": None, "flow": False},
     "Rest - peak": {"task": "restpeak", "minutes": 15, "markers": None, "flow": False},
+    "Rest - 5 min": {"task": "rest5min", "minutes": 5, "markers": None, "flow": False},
     "RRST": {"task": "rrst", "minutes": None, "markers": "RRST", "flow": True,
              "end": "session_end"},           # session_end_<status>
     "Effort task (dynamometer)": {"task": "effortreward", "minutes": None, "markers": "EffortReward",
                                   "flow": False, "end": "task_end"},     # task_end, task_end_early
     "HRD": {"task": "hrd", "minutes": None, "markers": "HRD", "flow": False,
             "end": "HRD_end"},                # HRD_end, HRD_end_early <reason>
+    "PVT 1 (web)": {"task": "pvt1", "minutes": None, "markers": None, "flow": False},
+    "PVT 2 (web)": {"task": "pvt2", "minutes": None, "markers": None, "flow": False},
+    "PVT 3 (web)": {"task": "pvt3", "minutes": None, "markers": None, "flow": False},
 }
 LEAD_IN_S = 3        # recorder warm-up before the participant screen appears
 LOST_S = 10          # no data for this long during a window = connection lost
@@ -283,6 +290,11 @@ class App:
         self.finding = None     # the hub search started by Check signals, else None
         self.markers = StreamOutlet(StreamInfo("SessionMarkers", "Markers", 1, 0, cf_string,
                                                "plux-lsl-session"))
+        # Session Runner hand-off (handoff.py): values and start/stop requests from the runner's file
+        self.link = handoff.RecorderLink(datetime.datetime.now())
+        self.link_run = None      # run id of the recording in progress when the Session Runner started it
+        self.next_status = 0.0    # when to rewrite the status file the runner reads
+        self.link_write_failed = False
 
         root.title("Physio Recorder")
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -331,6 +343,9 @@ class App:
         self.hub_label.pack(side="left", padx=(8, 4))
         ttk.Button(dev_row, text="Change", command=self.change_hub).pack(side="left")
         self.show_hub()
+        # says when the Session Runner filled in the fields (empty without the runner)
+        self.link_label = tk.Label(form, text="", font=FONT, fg="#1a5fb4", anchor="w")
+        self.link_label.grid(row=2, column=0, columnspan=9, sticky="w")
 
         buttons = ttk.Frame(root, padding=(10, 0))
         buttons.pack(fill="x")
@@ -406,7 +421,9 @@ class App:
         if preset["minutes"] is None:
             self.minutes.set("")
             self.min_box.config(state="disabled")
-            self.min_note.config(text=f"stops when the task ends. Start {preset['markers']} first.")
+            self.min_note.config(text=f"stops when the task ends. Start {preset['markers']} first."
+                                 if preset["markers"] else "runs until Stop recording (or Done in the "
+                                 "Session Runner)")
         else:
             self.minutes.set(str(preset["minutes"]))
             self.min_box.config(state="normal")
@@ -728,7 +745,80 @@ class App:
             self._tick()
         except Exception:
             self.internal_error("tick failed", sys.exc_info())
+        try:
+            self.poll_link()
+        except Exception:
+            self.internal_error("Session Runner link failed", sys.exc_info())
         self.root.after(200, self.tick)
+
+    # ---------- Session Runner hand-off ----------
+    def poll_link(self):
+        """Act on the Session Runner's file (handoff.py): fill in the form, start or stop a recording.
+        Without a runner file (or with an old one) nothing happens: manual use as before."""
+        data = handoff.read_json(handoff.RUNNER_FILE)
+        now = datetime.datetime.now()
+        d = self.link.decide(data, now, self.state, self.link_run)
+        if d.fill:
+            self.fill_from_runner(d.fill, now)
+        if d.start:
+            self.start_from_runner(d.start, now)
+        if d.stop:
+            log.info("Session Runner: stop %s (Done pressed in the runner)", d.stop)
+            self.banner_note = ("Recording stopped by the Session Runner (Done was pressed there).", OK)
+            self.finish(f"{self.task}_end")
+        if time.monotonic() >= self.next_status:
+            self.next_status = time.monotonic() + handoff.STATUS_EVERY_S
+            self.write_link_status(data, now)
+
+    def link_state_text(self):
+        """One line for the runner: the form's values and what the recorder is doing."""
+        doing = self.state_line.cget("text") or ("connecting to the hub ..." if self.state == "connecting"
+                                                 else "not connected: click 1 Check signals")
+        return (f"Participant {self.sub.get().strip() or '-'}, Session {self.ses.get().strip() or '-'}, "
+                f"Recording {self.recording.get().strip() or '-'}. {doing}")
+
+    def write_link_status(self, data, now):
+        try:
+            handoff.write_json(handoff.RECORDER_FILE,
+                               self.link.status(data, now, self.link_state_text(), self.link_run))
+            self.link_write_failed = False
+        except OSError:
+            if not self.link_write_failed:
+                log.exception("could not write %s", handoff.RECORDER_FILE)
+            self.link_write_failed = True
+
+    def set_form(self, sub, ses, recording):
+        """Participant, Session and (if given) Recording, as if typed (only while the form is editable)."""
+        self.sub.set(sub)
+        self.ses.set(ses)
+        if recording and recording != self.recording.get():
+            self.recording.set(recording)
+            self.on_preset(None)
+
+    def fill_from_runner(self, values, now):
+        sub, ses, rec = values["participant"], values["session"], values["recording"]
+        changed = (sub, ses, rec or self.recording.get()) != (self.sub.get().strip(), self.ses.get().strip(),
+                                                             self.recording.get())
+        self.set_form(sub, ses, rec)
+        step = f" for the step {values['step_title']}" if values.get("step_title") else ""
+        self.link_label.config(text=f"Filled in by the Session Runner at {now:%H:%M:%S}{step}.")
+        log.info("Session Runner: participant %s, session %s, recording %s%s", sub, ses, rec or "(unchanged)", step)
+        if changed:
+            self.banner_note = (f"Session Runner: participant {sub}, session {ses}"
+                                + (f", recording {rec}" if rec else "") + " filled in.", OK)
+            self.set_banner(self.banner.cget("text").split("\n")[-1], self.banner.cget("fg"))
+
+    def start_from_runner(self, run, now):
+        """A recording the Session Runner starts (rest, a web task): only called while checking."""
+        self.set_form(run["participant"], run["session"], run["recording"])
+        self.link_label.config(text=f"Started by the Session Runner at {now:%H:%M:%S}: {run['recording']}.")
+        log.info("Session Runner: start %s (%s)", run["recording"], run["id"])
+        self.start_recording(auto=f"Session Runner started {run['recording']}")
+        if self.state == "starting":
+            self.link_run = run["id"]
+        else:
+            self.link.note = (f"{run['recording']} NOT started: see the Physio Recorder's banner, fix it, then "
+                              "press Start again in the Session Runner.")
 
     def update_state_line(self):
         """RECORDING sub-X ses-Y since HH:MM (m:ss), N markers, last: <label>; or what the app is doing."""
@@ -1079,6 +1169,7 @@ class App:
         self.recorder = proc
         if proc.poll() is not None:
             self.state = "checking"
+            self.link_run = None
             self.btn_record.config(state="normal")
             self.btn_disconnect.config(state="normal")
             self.set_form_enabled(True)
@@ -1092,7 +1183,9 @@ class App:
             # This window stays where it is (the task runs on the participant screen): hiding it
             # looked like a crash. The state line above shows the recording is alive.
             stops = ("It stops by itself when the task ends (click Stop recording if it doesn't)."
-                     if self.auto_stop is not None else "Click Stop recording when the task ends.")
+                     if self.auto_stop is not None else
+                     "It stops when you press Done in the Session Runner (or click Stop recording)."
+                     if self.link_run else "Click Stop recording when the task ends.")
             if self.auto_reason:
                 self.set_banner(f"Recording started AUTOMATICALLY: {self.auto_reason}. {stops} "
                                 f"({', '.join(names)})", OK)
@@ -1222,6 +1315,7 @@ class App:
 
     def back_to_checking(self):
         self.recorder = None
+        self.link_run = None
         self.set_form_enabled(True)
         self.btn_record.config(text=self.start_text(), command=self.start_recording)
         self.root.deiconify()
