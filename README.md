@@ -84,6 +84,13 @@ or *after effort*) is in the blue box on the right. The **blue button** is alway
 5. When the task has finished and the Physio Recorder shows PASS, click **Done**: the next step that is
    not finished yet opens (finished ones are passed over), or the end screen once every step is
    finished. The Session Runner never presses Done or Start for you.
+   - **HRD and RRST: post-task ratings.** On these two steps, Done first opens the post-task ratings
+     (twelve sliders, see *VAS ratings* below) for the participant, and the step shows *Post-task
+     ratings running…*. Hand over the mouse. When the ratings close normally, the next step opens by
+     itself. If they are quit with Esc or fail, a message says so and the step stays: the Done button
+     now reads **Post-task ratings again** (opens them again), or press **Next** to go on without them.
+     **Problem...** and **Skip...** open no ratings. Not in *Tutorials only*; in a *Short test* they run
+     too, so the whole flow is tried out.
    - Something went wrong: click **Problem...** and type one line. Then **Start again** once it is fixed
      (it asks first, and is logged as a repeat), or **Next** to go on.
    - Not doing this step today: **Skip...** asks for a reason, then moves on like Done.
@@ -278,6 +285,37 @@ Physio Recorder already shows that step's recording while the RA does the tick b
 sensor connects then). `--demo` sends nothing. A protocol without `physio` never writes to the Physio
 Recorder.
 
+**After-programs (post-task ratings).** `"after"` on a task step names a program that **Done** opens
+before the next step:
+
+```json
+"after": {
+  "title": "Post-task ratings",
+  "command": ["C:\\cannabodies\\plux-lsl\\.venv\\Scripts\\pythonw.exe", "vas_ratings.py", "--participant",
+              "{participant}", "--session", "{session}", "--set", "post-task", "--label", "after-hrd"],
+  "cwd": "C:\\cannabodies\\plux-lsl",
+  "physio": {"recording": "Post-task ratings HRD", "control": "while_running", "wait_for_stream": "VAS"}
+}
+```
+
+- `command` (required) and `cwd` take the same `{tokens}` as a launch; `title` (default *Post-task
+  ratings*) is shown as *<title> running…*; `physio` (optional) must be `while_running`. No `open`, no
+  `returns`, no variants: the program must close when it is finished.
+- Done marks the task done (`DONE` in the log, at the task's end), then opens the program (`AFTER`,
+  numbered attempts in the step's `"after"` list in the JSON log). Exit code 0: the next step opens by
+  itself (only if the RA is still on that step). Any other exit code, or a program that cannot be
+  opened (`NOLAUNCH`): a message, the step stays, and Done reads *<title> again*; **Next** goes on
+  without it. Each exit is logged (`EXIT ... <title> attempt N: exited with code C`), and the end
+  summary notes a step whose ratings did not finish.
+- Its recording is started under run id `<step>-after-<n>` once the step's own recording is saved (the
+  Physio Recorder starts a requested recording only while checking signals), and stops 3 s after the
+  program closes. HRD and RRST stop their own recordings on their end markers, so the two never overlap.
+- Problem / Skip never open it. *Tutorials only* leaves it out; *Short test* runs it unchanged; `--demo`
+  opens Notepad. It moves with its step when the step is counterbalanced. `--check` lists it as
+  `<step> (after Done)`, `ok` or `TODO` like a launch.
+- Shipped: every `hrd` and `rrst` step runs `vas_ratings.py --set post-task --label after-hrd` /
+  `after-rrst`, recorded as *Post-task ratings HRD* / *Post-task ratings RRST*.
+
 **Adding a web task (internet shortcut on the Desktop).** A task that runs in the browser is opened from
 a `.url` file on the Desktop, exactly like the `.lnk` shortcuts:
 1. On every laptop, signed in as the RA's account, put the internet shortcut on the Desktop (in the
@@ -330,6 +368,9 @@ New recording types: **Rest + VAS** (the rest + body ratings step: no fixed leng
 ratings app runs, with its `VAS` markers) and **PVT 1**, **PVT 2**, **PVT 3** (the 3-minute PVT,
 `C:\cannabodies\pvt\pvt.py` run with the HRD environment's Python: no fixation screen; records while the PVT
 runs, with its `PVT` markers; its files go to `data\sub-P\ses-S\` next to the recordings). The 15-minute rest types are unchanged.
+**Post-task ratings HRD** and **Post-task ratings RRST** (`task-posttaskhrd` / `task-posttaskrrst`): the
+post-task ratings opened by Done on HRD / RRST, recorded while the ratings app runs, with its `VAS`
+markers. One type per task, so the two recordings of a session get their own file names.
 
 ---
 
@@ -360,6 +401,17 @@ countdown, no mouse pointer) for the 300 s, then the instruction screen and the 
 during the rest asks *Quit?*; **Yes** stops it (file marked *aborted*, `rest_completed` false). The sidecar
 records `rest_seconds`, `rest_completed`, `rest_start` / `rest_end` (wall clock and LSL time) and
 `rest_duration_s`.
+
+**Post-task ratings** (`--set post-task`, `vas\post-task.json`): twelve state items after HRD and after
+RRST, opened by the Session Runner's Done on those steps: DEQ 1-5 (feel a drug effect, high, dislike,
+like, want more), heartbeat, breathing and stomach (the same wording as `rest-body`), clammy palms,
+pleasant body sensations, anxious, sleepy; each with its own anchors. By hand:
+`windows\vas_ratings.bat --participant 0007 --session 1 --set post-task --label after-hrd`.
+`--label` (lower-case letters, digits and dashes) goes into the file names, a `label` CSV column and the
+JSON sidecar, so the two runs of one session never share a name and say which task they followed:
+`sub-0007_ses-1_vas-post-task_after-hrd_<YYYYMMDD-HHMMSS>.csv` and `..._vas-post-task_after-rrst_...`. A
+repeat of the same label gets its own time stamp (or a `-2` suffix in the same second). Without
+`--label`, the names are as below and `label` is empty (`null` in the JSON).
 
 **Files** (in the participant's data folder, beside the Physio Recorder's recordings; a new time stamp per
 run, never overwritten):
