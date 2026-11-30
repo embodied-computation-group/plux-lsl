@@ -61,7 +61,8 @@ or *after effort*) is in the blue box on the right. The **blue button** is alway
    by default).
 2. Do what the tick boxes say and tick each one, or **Tick all** once they are all done. **Start** stays
    grey until every box is ticked; the last tick puts the keyboard focus on Start (or Done).
-3. A green box **Nothing to type** means the task gets the participant and session from here; its second
+3. A green box says the task opens with this participant and session (e.g. *The task opens with participant
+   0007, session 1*); its second
    line says what the Physio Recorder does, e.g. *The Physio Recorder fills in 0007 / 1 / HRD and starts
    recording when HRD starts* (its fields change by themselves, and a blue line under them says *Filled
    in by the Session Runner*). A yellow box (a protocol that opens a task from a desktop shortcut) says
@@ -202,7 +203,8 @@ in the default browser, with the values URL-encoded:
 "launch": {"open": "https://example.org/pvt?participant={participant}&session={session}"}
 ```
 
-- The step screen shows the green *Nothing to type* box for a launch containing `{participant}` and no
+- The step screen shows the green box (*The task opens with participant …, session …*) for a launch
+  containing `{participant}` and no
   `type_into_task`.
 - `"returns": "started"` (optional): the program exits once it has started the task (Start-RRST.ps1 starts
   MATLAB and returns), so exit code 0 is shown as *the launcher started the task*, not as the end of the

@@ -1258,7 +1258,7 @@ SMALL = ("Segoe UI", 10)
 SMALL_BOLD = ("Segoe UI", 10, "bold")
 GREEN, RED, GREY, AMBER = "#1a7f37", "#c62828", "#666666", "#b26a00"
 TYPE_BG = "#fff6cc"
-PASSED_BG = "#e6f4ea"   # the green "nothing to type" box
+PASSED_BG = "#e6f4ea"   # the green box: what the step hands over by itself
 CURRENT_BG = "#d6e4f5"
 HEADER_BG = "#e8eef7"
 AT_FG, AT_BG = "#1a4f8f", "#dbe7f6"
@@ -1842,12 +1842,11 @@ class App:
         return link
 
     def passed_lines(self, step):
-        """The green box: what this step hands over by itself, so the RA types nothing."""
+        """The green box: what this step hands over by itself (participant and session; the Physio Recorder)."""
         lines = []
         w = self.session.who
         if passes_values(step) and not step["type_into_task"]:
-            lines.append((f"Nothing to type: participant {w['participant']} and session {w['session']} go to the "
-                          "task.", BOLD))
+            lines.append((f"The task opens with participant {w['participant']}, session {w['session']}.", BOLD))
         note = physio_note(step, w, self.args.demo)
         if note:
             lines.append((note, FONT))
