@@ -31,8 +31,14 @@ Open **Session Runner** (desktop shortcut, or `windows\session_runner.bat`).
 3. In *Full battery* and *Physio, HRD, RRST*, the order of HRD and RRST is shown in blue under the fields as soon as the
    participant ID is complete, e.g. *Order today: RRST first, then HRD (participant 0008 is even)*. (If the
    protocol says the RA picks the order, two buttons appear instead: pick one.)
-4. Click **Next**, check the summary (it includes the order), click **Yes**. A red line under the fields
-   says what to fix.
+4. **Mode**: *Real session* (the default; a participant's visit), *Short test* (trying the laptop out:
+   participant `9999` and the next free test session, `901`, `902`, ..., are filled in for you; each task
+   runs its short version) or *Tutorials only* (training day: type the participant; session is `0`; only
+   the tasks' tutorials are shown, nothing else). A purple **TEST RUN** or **TUTORIALS ONLY** tag then
+   stays at the top of every screen. In a short test, a task without a short version says *No short
+   version: runs full length.*
+5. Click **Next**, check the summary (it includes the mode and the order), click **Yes**. A red line under
+   the fields says what to fix.
 
 From now on the participant, session and your initials are shown at the top of every screen, with a
 coloured **Recorder** pill on the right (protocols with Physio Recorder steps): green *Recorder: has the
@@ -221,6 +227,37 @@ in the default browser, with the values URL-encoded:
   zero is set.
 - `"time_zero": true` on one step (administration): its Done sets time zero (`TIMEZERO` in the log,
   `"time_zero"` in the JSON).
+
+**Run modes, variants and tutorial levels.** The start screen's mode decides which extra arguments
+each step's command gets. A step lists them in `"variants"` (all optional), and its tutorial level in
+`"tutorial"`:
+
+```json
+"variants": {"test": ["--test-trials", "5"], "tutorial_only": ["--tutorial-only"],
+             "tutorial_full": ["--tutorial", "full"], "tutorial_reminder": ["--tutorial", "reminder"],
+             "tutorial_off": ["--tutorial", "off"]},
+"tutorial": "reminder"
+```
+
+- The variant's arguments are added at the end of the `"command"`, after `{participant}` etc. are filled
+  in, as written (no `{tokens}` in them). Only for `"command"` launches; `"variants"` or `"tutorial"` on
+  any other step is an error. `[]` adds nothing.
+- *Real session*: the step's `"tutorial"` level picks `tutorial_full`, `tutorial_reminder` or
+  `tutorial_off`. `"tutorial"` is one level for every session, or by session number with a default:
+  `{"1": "full", "default": "reminder"}`. No `"tutorial"`, or no variant for that level: nothing is added.
+- *Short test*: participant `9999`, session `900 + n` (n = 1 + the highest `sub-9999_ses-9NN` session
+  log in the protocol's `log_dir`, demo runs included; `901` when there is none), and each step's `"test"`
+  variant. A task with no `"test"` variant runs unchanged. When 901-999 are all used, the start screen
+  says so: move old test logs out of the log folder.
+- *Tutorials only*: session `0`; only the steps with a `"tutorial_only"` variant are in the session (the
+  counterbalanced order still applies); every other step, checklists included, is left out.
+- The session log says the mode (`mode test (TEST RUN)` on its first line, `"mode"` in the JSON), and
+  each `START` line the arguments that were added (`"extra_args"` in the JSON attempt). `--demo` adds no
+  arguments (Notepad opens as always); the step screen shows what a real session would add.
+- `--check` lists each step's variants and tutorial level, and the tasks with no short version.
+- Shipped: HRD and RRST have all five variants, tutorial level `reminder` (RRST's short test is
+  `-Trials 4`: it takes even trial counts only). Full battery: rest + body ratings 10 s in a short test,
+  the PVT's practice in a short test, PVT 1's practice in tutorials only; the effort task has no variants.
 
 **The Physio Recorder from the protocol.** `"physio": {"recording": "<recording type>", "control": ...}` on
 a step sends participant, session and that recording type to the Physio Recorder (see *Values from the
