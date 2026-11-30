@@ -9,6 +9,7 @@ three times got three recorders racing on the same files. So, before the slow im
   open window to the front, or, if there is none yet (the first copy is still starting) or Windows does
   not allow it, shows "The Physio Recorder is already open: look for it on the taskbar.", and exits 0.
   If the check cannot be made (not Windows, a failed call) the app starts as before.
+- set_icon(): the app's window icon (icons/*.png); a missing file is never an error.
 - StartingWindow: a small "... is starting" window shown at once. preload() imports the slow modules in
   a thread while the window keeps drawing; take_root() then hands the same Tk root to the app (the apps
   create Tk variables without a master, so there must be one Tk root). If Tk fails, the app starts as
@@ -23,6 +24,7 @@ import ctypes
 import importlib
 import sys
 import threading
+from pathlib import Path
 
 ERROR_ACCESS_DENIED = 5       # the mutex exists but was made under another security context
 ERROR_ALREADY_EXISTS = 183
@@ -31,10 +33,13 @@ MB_ICONINFORMATION = 0x40
 MB_SETFOREGROUND = 0x10000
 TK_WINDOW_CLASS = "TkTopLevel"   # Tk's top-level window class on Windows (tk86t.dll)
 
-App = collections.namedtuple("App", "name mutex title")   # shown name, mutex name, main window title
-RECORDER = App("Physio Recorder", "Local\\plux-lsl-physio-recorder", "Physio Recorder")
-RUNNER = App("Session Runner", "Local\\plux-lsl-session-runner", "Session Runner")
-RUNNER_DEMO = App("Session Runner", "Local\\plux-lsl-session-runner-demo", "Session Runner (DEMO)")
+ICONS = Path(__file__).resolve().parent / "icons"
+
+App = collections.namedtuple("App", "name mutex title icon")   # shown name, mutex name, window title, icon
+RECORDER = App("Physio Recorder", "Local\\plux-lsl-physio-recorder", "Physio Recorder",
+               ICONS / "physio_recorder.png")
+RUNNER = App("Session Runner", "Local\\plux-lsl-session-runner", "Session Runner", ICONS / "session_runner.png")
+RUNNER_DEMO = RUNNER._replace(mutex="Local\\plux-lsl-session-runner-demo", title="Session Runner (DEMO)")
 
 _held = []   # mutex handles this process holds until it exits
 
@@ -107,6 +112,18 @@ def single_instance(app, api=None):
     return False
 
 
+def set_icon(root, app, tk=None):
+    """The app's icon on root and on every later window of the app. True if set; a missing or unreadable
+    file only leaves Tk's own icon."""
+    try:
+        if tk is None:
+            import tkinter as tk
+        root.iconphoto(True, tk.PhotoImage(master=root, file=str(app.icon)))
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class StartingWindow:
     """A small window shown at once; root is None if Tk could not show it."""
 
@@ -122,6 +139,7 @@ class StartingWindow:
             # Not the app's own title: the Session Runner's device check looks for that one.
             root.title(f"{app.name} - starting")
             root.protocol("WM_DELETE_WINDOW", lambda: None)   # closing it would leave the app no window
+            set_icon(root, app, tk=tk)
             label = tk.Label(root, text=f"{app.name} is starting...\n\n(the first start can take a minute)",
                              font=("Segoe UI", 12), padx=40, pady=25)
             label.pack()

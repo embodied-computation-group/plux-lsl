@@ -5,6 +5,7 @@ Windows call tested is a named mutex in this test process (no window)."""
 import os
 import sys
 import threading
+import types
 
 import pytest
 
@@ -153,6 +154,9 @@ class FakeRoot(FakeWidget):
     def geometry(self, spec):
         self.log.append(("root", "geometry", spec))
 
+    def iconphoto(self, default, image):
+        self.log.append(("root", "iconphoto", default, image.file))
+
 
 class FakeTk:
     def __init__(self, fail=False, fail_update=False):
@@ -168,6 +172,11 @@ class FakeTk:
     def Label(self, master, **kw):  # noqa: N802
         return FakeWidget(self.log, "label", **kw)
 
+    def PhotoImage(self, master=None, file=None):  # noqa: N802
+        if not os.path.exists(file):
+            raise RuntimeError(f"could not open {file}")   # as tkinter.TclError
+        return types.SimpleNamespace(file=file)
+
 
 def test_starting_window_shows_at_once_and_becomes_the_apps_root():
     tk = FakeTk()
@@ -178,6 +187,7 @@ def test_starting_window_shows_at_once_and_becomes_the_apps_root():
     text = next(e[2] for e in tk.log if e[:2] == ("label", "created"))
     assert text.startswith("Physio Recorder is starting") and "first start can take a minute" in text
     assert ("root", "geometry", f"+{(1366 - 300) // 2}+{(768 - 80) // 3}") in tk.log
+    assert ("root", "iconphoto", True, str(app_start.RECORDER.icon)) in tk.log
     root.closers["WM_DELETE_WINDOW"]()   # closing it while starting does nothing
     assert win.take_root() is root and tk.log[-1] == ("label", "destroy")
     assert win.take_root() is None       # handed over once
@@ -235,6 +245,21 @@ def test_begin_first_copy_sets_dpi_then_shows_the_window_and_preloads(monkeypatc
     assert order == ["dpi", "window", "numpy"] and win.take_root() is tk.roots[0]
 
 
+def test_window_icons_exist_and_a_missing_one_never_stops_the_app(tmp_path):
+    for app in (app_start.RECORDER, app_start.RUNNER, app_start.RUNNER_DEMO):
+        assert app.icon.is_file() and app.icon.suffix == ".png" and app.icon.parent.name == "icons"
+    assert app_start.RECORDER.icon.name == "physio_recorder.png"
+    assert app_start.RUNNER.icon.name == app_start.RUNNER_DEMO.icon.name == "session_runner.png"
+    tk = FakeTk()
+    root = tk.Tk()
+    assert app_start.set_icon(root, app_start.RUNNER, tk=tk) is True
+    assert tk.log[-1] == ("root", "iconphoto", True, str(app_start.RUNNER.icon))   # True: also later windows
+    missing = app_start.RUNNER._replace(icon=tmp_path / "gone.png")
+    assert app_start.set_icon(root, missing, tk=tk) is False
+    win = app_start.StartingWindow(missing, tk=FakeTk())   # the starting window shows without it
+    assert win.root is not None
+
+
 # ---------------------------------------------------------------- wiring in the apps
 
 def test_physio_app_runs_the_guard_before_its_slow_imports():
@@ -243,6 +268,14 @@ def test_physio_app_runs_the_guard_before_its_slow_imports():
     for slow in ("import tkinter", "from matplotlib", "from pylsl", "from check_xdf", "from monitor"):
         assert guard < src.index(slow), slow
     assert src.index('if __name__ == "__main__":') < guard
+    assert "app_start.set_icon(root, app_start.RECORDER)" in src[src.index("def main("):]
+
+
+def test_session_runner_sets_its_icon_on_its_window():
+    src = open(os.path.join(os.path.dirname(app_start.__file__), "session_runner.py"), encoding="utf-8").read()
+    main = src[src.index("def main("):]
+    assert main.index("root = tk.Tk()") < main.index(
+        "app_start.set_icon(root, app_start.RUNNER_DEMO if args.demo else app_start.RUNNER)")
 
 
 def test_session_runner_second_copy_exits_without_a_window(monkeypatch):

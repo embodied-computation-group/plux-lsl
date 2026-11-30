@@ -2176,6 +2176,7 @@ def main(argv=None):
         pass
     import tkinter as tk
     root = tk.Tk()
+    app_start.set_icon(root, app_start.RUNNER_DEMO if args.demo else app_start.RUNNER)
     try:
         app = App(root, args)
     except Exception:  # noqa: BLE001

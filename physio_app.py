@@ -47,6 +47,7 @@ from auto_stop import END_GRACE_S, AutoStop, is_end_marker
 from recorder import (DATA_DIR, LOG_DIR, ROOT, already_recorded_text, app_log_path, labrecorder_log_path,
                       output_path, previous_recording, start_recorder, stop_recorder)
 from task_runs import FormSettle, TaskRuns
+import app_start
 import handoff
 
 # shown name -> file label; minutes (None = task: no fixation screen, runs until the task ends);
@@ -1375,6 +1376,7 @@ def main():
         pass
     try:
         root = (STARTING and STARTING.take_root()) or tk.Tk()   # the starting window becomes the app's
+        app_start.set_icon(root, app_start.RECORDER)
         app = App(root, args)
         root.report_callback_exception = app.tk_error
         threading.excepthook = app.thread_error
