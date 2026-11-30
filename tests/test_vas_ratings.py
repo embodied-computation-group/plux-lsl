@@ -139,7 +139,8 @@ def test_parse_args_no_arguments_opens_dialog_with_default_set():
 
 def test_validate_args_keeps_leading_zeros():
     values, problems = vr.validate_args(" 0007 ", "1", "rest-body")
-    assert problems == [] and values == {"participant": "0007", "session": "1", "set": "rest-body"}
+    assert problems == [] and values == {"participant": "0007", "session": "1", "set": "rest-body",
+                                         "rest_seconds": 0}
 
 
 @pytest.mark.parametrize("participant", ["7", "007", "00007", "0000", "abcd", "00 7", "", None])
@@ -364,3 +365,140 @@ def test_marker_outlet_failure_is_not_fatal(monkeypatch):
         return real_import(name, *a, **k)
     monkeypatch.setattr(builtins, "__import__", no_pylsl)
     assert vr.open_marker_outlet() == (None, None)
+
+
+# ---- rest (fixation cross) before the ratings
+
+def test_rest_seconds_argument():
+    args = vr.parse_args(["--participant", "0007", "--session", "1", "--set", "rest-body", "--rest-seconds", "300"])
+    values, problems = vr.validate_args(args.participant, args.session, args.set_name, args.rest_seconds)
+    assert problems == [] and values["rest_seconds"] == 300
+    assert vr.parse_args([]).rest_seconds == "0"
+    assert vr.validate_args("0007", "1", "rest-body")[0]["rest_seconds"] == 0
+
+
+@pytest.mark.parametrize("rest", ["-5", "2.5", "abc", "3601", ""])
+def test_rest_seconds_must_be_whole_seconds_in_range(rest):
+    _, problems = vr.validate_args("0007", "1", "rest-body", rest)
+    assert len(problems) == 1 and problems[0].startswith("Rest seconds")
+
+
+@pytest.mark.parametrize("seconds, text", [(300, "5 minutes"), (60, "1 minute"), (90, "1.5 minutes"),
+                                           (100, "1.7 minutes"), (20, "20 seconds"), (1, "1 second")])
+def test_duration_text(seconds, text):
+    assert vr.duration_text(seconds) == text
+    assert text in vr.REST_TEXT.format(duration=vr.duration_text(seconds))
+
+
+def test_no_rest_by_default():
+    c = FakeClocks()
+    run = c.run()
+    assert not run.rest_pending and run.rest["completed"] is None
+    run.start()
+    assert c.markers[0][0] == "vas_start"
+
+
+def test_rest_then_ratings_timing_and_markers():
+    c = FakeClocks()
+    run = vr.VasRun(ITEMS, now=c.now, wall=c.wall, lsl_clock=c.lsl, send=c.send, rest_seconds=300)
+    assert run.rest_pending and run.rest["completed"] is False
+    with pytest.raises(RuntimeError):
+        run.start()                              # no ratings before the rest
+    c.t = 4.0
+    run.start_rest()
+    assert run.status == vr.RESTING and run.rest_pending
+    with pytest.raises(RuntimeError):
+        run.start_rest()
+    c.t = 154.0
+    assert run.rest_remaining() == 150.0
+    assert run.end_rest() is False               # too early: nothing changes
+    c.t = 303.999
+    assert run.end_rest() is False and run.rest_remaining() == pytest.approx(0.001)
+    c.t = 304.0
+    assert run.end_rest() is True
+    assert run.status == vr.NOT_STARTED and not run.rest_pending and run.rest["completed"] is True
+    assert run.end_rest() is False and run.rest_remaining() == 0.0
+    assert run.rest["start"] == T0 + datetime.timedelta(seconds=4) and run.rest["start_lsl"] == 1004.0
+    assert run.rest["end"] == T0 + datetime.timedelta(seconds=304) and run.rest["end_lsl"] == 1304.0
+    assert run.rest["duration"] == 300.0
+    c.t = 310.0
+    run.start()
+    run.place(50)
+    c.t = 312.0
+    run.next()
+    assert [m for m, _ in c.markers[:4]] == ["rest_start", "rest_end", "vas_start", "item_heart_onset"]
+    assert c.markers[0][1] == 1004.0 and c.markers[1][1] == 1304.0     # same LSL times as the sidecar
+    assert run.rows("0007", "1", "s")[0]["rt_s"] == "2.000"
+
+
+def test_esc_during_rest_sends_rest_aborted():
+    c = FakeClocks()
+    run = vr.VasRun(ITEMS, now=c.now, wall=c.wall, lsl_clock=c.lsl, send=c.send, rest_seconds=300)
+    run.start_rest()
+    c.t = 120.5
+    run.abort()
+    assert run.status == vr.ABORTED and run.rest["completed"] is False and not run.rest_pending
+    assert run.rest["duration"] == 120.5 and run.rest["end_lsl"] == 1120.5
+    assert [m for m, _ in c.markers] == ["rest_start", "rest_aborted"]
+    assert c.markers[1][1] == 1120.5
+    assert run.end_rest() is False
+
+
+def test_esc_on_rest_screen_before_the_cross():
+    c = FakeClocks()
+    run = vr.VasRun(ITEMS, now=c.now, wall=c.wall, lsl_clock=c.lsl, send=c.send, rest_seconds=300)
+    run.abort()
+    assert run.status == vr.ABORTED and run.rest["completed"] is False and run.rest["start"] is None
+    assert [m for m, _ in c.markers] == ["rest_aborted"]
+
+
+def test_esc_after_the_rest_sends_vas_aborted():
+    c = FakeClocks()
+    run = vr.VasRun(ITEMS, now=c.now, wall=c.wall, lsl_clock=c.lsl, send=c.send, rest_seconds=10)
+    run.start_rest()
+    c.t = 10.0
+    run.end_rest()
+    run.abort()                                  # on the instruction screen after the rest
+    assert run.rest["completed"] is True
+    assert [m for m, _ in c.markers] == ["rest_start", "rest_end", "vas_aborted"]
+
+
+def test_sidecar_records_the_rest(tmp_path):
+    out = make_output(tmp_path)
+    c = FakeClocks()
+    run = vr.VasRun(ITEMS, now=c.now, wall=c.wall, lsl_clock=c.lsl, send=c.send, rest_seconds=300)
+    out.save(run)
+    side = json.loads(out.json_path.read_text(encoding="utf-8"))
+    assert side["rest_seconds"] == 300 and side["rest_completed"] is False and side["rest_start"] is None
+    c.t = 2.0
+    run.start_rest()
+    c.t = 302.0
+    run.end_rest()
+    out.save(run)
+    side = json.loads(out.json_path.read_text(encoding="utf-8"))
+    assert side["rest_completed"] is True and side["status"] == vr.NOT_STARTED
+    assert side["rest_start"] == "2026-11-30T10:15:02.000" and side["rest_start_lsl"] == 1002.0
+    assert side["rest_end"] == "2026-11-30T10:20:02.000" and side["rest_end_lsl"] == 1302.0
+    assert side["rest_duration_s"] == 300.0
+    assert "rest_start" in side["lsl"]["markers"] and "rest_aborted" in side["lsl"]["markers"]
+
+
+def test_sidecar_rest_aborted(tmp_path):
+    out = make_output(tmp_path)
+    c = FakeClocks()
+    run = vr.VasRun(ITEMS, now=c.now, wall=c.wall, lsl_clock=c.lsl, send=c.send, rest_seconds=300)
+    run.start_rest()
+    c.t = 60.0
+    run.abort()
+    out.save(run)
+    side = json.loads(out.json_path.read_text(encoding="utf-8"))
+    assert side["status"] == "aborted" and side["rest_completed"] is False and side["rest_end_lsl"] == 1060.0
+    assert side["items_answered"] == 0
+
+
+def test_sidecar_without_rest(tmp_path):
+    out = make_output(tmp_path)
+    run = FakeClocks().run()
+    out.save(run)
+    side = json.loads(out.json_path.read_text(encoding="utf-8"))
+    assert side["rest_seconds"] == 0 and side["rest_completed"] is None and side["rest_start"] is None

@@ -4,6 +4,8 @@ Start it from windows\\vas_ratings.bat, or:
     .venv\\Scripts\\pythonw.exe vas_ratings.py --participant 0007 --session 1 --set rest-body
     .venv\\Scripts\\pythonw.exe vas_ratings.py            (a small dialog asks for participant, session, set)
     add --windowed for a 1366x768 window instead of full screen (checking the layout on a big monitor)
+    add --rest-seconds 300 to start with a resting period: a screen for the RA (Start), then only a fixation
+    cross for 300 s (no countdown), then the ratings. Markers rest_start / rest_end (rest_aborted on Esc).
 
 Item sets are JSON files in vas\\ (vas\\rest-body.json): question text and the two anchors per item, in the
 order shown. Each scale is a continuous line, 0 (left anchor) to 100 (right anchor); there is no marker until
@@ -64,6 +66,18 @@ COLUMN_NOTES = {
 }
 
 COMPLETE, ABORTED, ERROR, RUNNING, NOT_STARTED = "complete", "aborted", "error", "in progress", "not started"
+RESTING = "resting"
+MAX_REST_SECONDS = 3600
+REST_TEXT = "Please sit back, relax and keep your eyes open, looking at the cross. This takes {duration}."
+
+
+def duration_text(seconds):
+    """N/60 minutes as words for the rest screen: 300 -> "5 minutes", 90 -> "1.5 minutes", 60 -> "1 minute".
+    Under a minute (only for testing) in seconds: 20 -> "20 seconds"."""
+    if seconds < 60:
+        return f"{seconds:g} second" + ("" if seconds == 1 else "s")
+    minutes = round(seconds / 60, 1)
+    return f"{minutes:g} minute" + ("" if minutes == 1 else "s")
 
 
 class ItemSetError(Exception):
@@ -160,19 +174,23 @@ def load_item_set(name_or_path, folder=VAS_DIR):
 
 # ---------------------------------------------------------------- arguments
 
-def validate_args(participant, session, set_name):
+def validate_args(participant, session, set_name, rest_seconds=0):
     """(values, problems), like the Session Runner's start screen. Participant: exactly 4 digits (0001-9999),
     kept as text so 0007 stays 0007. Session: a number without a leading zero (1, not 01), so the folder is
-    ses-1 like the Physio Recorder's."""
+    ses-1 like the Physio Recorder's. rest_seconds: whole seconds, 0 (no rest) to MAX_REST_SECONDS."""
     participant, session, set_name = (str(x or "").strip() for x in (participant, session, set_name))
     problems = []
+    rest_text = str(rest_seconds if rest_seconds is not None else 0).strip()
+    rest = int(rest_text) if re.fullmatch(r"[0-9]+", rest_text) else None
+    if rest is None or rest > MAX_REST_SECONDS:
+        problems.append(f"Rest seconds: a whole number from 0 (no rest) to {MAX_REST_SECONDS}, e.g. 300")
     if not (re.fullmatch(r"[0-9]{4}", participant) and participant != "0000"):
         problems.append("Participant: exactly 4 digits, e.g. 0007")
     if not re.fullmatch(r"[1-9][0-9]*", session):
         problems.append("Session: a number (type 1, not 01)")
     if not set_name:
         problems.append("Set: the name of an item set in vas\\, e.g. rest-body")
-    return {"participant": participant, "session": session, "set": set_name}, problems
+    return {"participant": participant, "session": session, "set": set_name, "rest_seconds": rest or 0}, problems
 
 
 def build_parser():
@@ -180,6 +198,8 @@ def build_parser():
     ap.add_argument("--participant", help="exactly 4 digits, e.g. 0007")
     ap.add_argument("--session", help="a number, e.g. 1")
     ap.add_argument("--set", dest="set_name", help=f"item set in vas\\ (default {DEFAULT_SET}) or a .json path")
+    ap.add_argument("--rest-seconds", default="0",
+                    help="seconds of rest (fixation cross) before the ratings; 0 = no rest (default)")
     ap.add_argument("--windowed", action="store_true", help="a 1366x768 window instead of full screen")
     return ap
 
@@ -202,12 +222,19 @@ def fmt_rating(value):
 class VasRun:
     """What happened in one run of the ratings, independent of the window.
 
-    The view calls start(), place() on a click (count=False while dragging), next() on Continue, back(),
-    abort(). Clock functions are injectable for tests: now (seconds, monotonic), wall (datetime),
-    lsl_clock (LSL seconds or None), send (marker text, LSL time) for the marker outlet."""
+    With rest_seconds > 0 the view first calls start_rest() (the cross appears) and end_rest() until it
+    returns True (the rest has lasted rest_seconds). Then start(), place() on a click (count=False while
+    dragging), next() on Continue, back(); abort() at any time. Clock functions are injectable for tests:
+    now (seconds, monotonic), wall (datetime), lsl_clock (LSL seconds or None), send (marker text, LSL time)
+    for the marker outlet."""
 
-    def __init__(self, items, now=time.perf_counter, wall=datetime.datetime.now, lsl_clock=None, send=None):
+    def __init__(self, items, now=time.perf_counter, wall=datetime.datetime.now, lsl_clock=None, send=None,
+                 rest_seconds=0):
         self.items = items
+        self.rest_seconds = rest_seconds
+        self.rest = {"start": None, "start_lsl": None, "end": None, "end_lsl": None, "duration": None,
+                     "completed": False if rest_seconds > 0 else None}
+        self._rest_onset = None
         self.now, self.wall, self.lsl_clock = now, wall, lsl_clock
         self._send = send
         self.records = [{"onset_time": None, "onset_lsl": None, "rating": None, "first_rating": None,
@@ -218,11 +245,51 @@ class VasRun:
         self.status = NOT_STARTED
         self.started = self.ended = None
 
-    def send(self, text):
+    def lsl_now(self):
+        return self.lsl_clock() if self.lsl_clock else None
+
+    def send(self, text, t=None):
         if self._send is not None:
-            self._send(text, self.lsl_clock() if self.lsl_clock else None)
+            self._send(text, t if t is not None else self.lsl_now())
+
+    # -- rest (fixation cross) before the ratings
+    @property
+    def rest_pending(self):
+        """True while the rest has still to be done (rest screen or cross on screen)."""
+        return self.rest_seconds > 0 and self.rest["completed"] is False and self.status in (NOT_STARTED, RESTING)
+
+    def start_rest(self):
+        """The cross has appeared: rest_start (wall-clock and LSL time; the marker carries the same LSL time)."""
+        if not (self.rest_pending and self.status == NOT_STARTED):
+            raise RuntimeError("start_rest: no rest to start")
+        self.status = RESTING
+        self._rest_onset = self.now()
+        self.rest["start"], self.rest["start_lsl"] = self.wall(), self.lsl_now()
+        self.send("rest_start", self.rest["start_lsl"])
+
+    def rest_remaining(self):
+        """Seconds of rest still to go (0 when not resting)."""
+        if self.status != RESTING:
+            return 0.0
+        return max(0.0, self.rest_seconds - (self.now() - self._rest_onset))
+
+    def end_rest(self):
+        """End the rest if it has lasted rest_seconds: rest_end, rest completed. Returns True if it ended."""
+        if self.status != RESTING or self.rest_remaining() > 0:
+            return False
+        self._close_rest(completed=True)
+        self.status = NOT_STARTED
+        self.send("rest_end", self.rest["end_lsl"])
+        return True
+
+    def _close_rest(self, completed):
+        self.rest["end"], self.rest["end_lsl"] = self.wall(), self.lsl_now()
+        self.rest["duration"] = self.now() - self._rest_onset
+        self.rest["completed"] = completed
 
     def start(self):
+        if self.rest_pending:
+            raise RuntimeError("start: the rest has not been done yet")
         self.status, self.started = RUNNING, self.wall()
         self.send("vas_start")
         self.index = 0
@@ -232,11 +299,11 @@ class VasRun:
         rec = self.records[self.index]
         rec["n_visits"] += 1
         self.visit_onset = self.now()
+        lsl = self.lsl_now()
         if rec["onset_time"] is None:
-            rec["onset_time"] = self.wall()
-            rec["onset_lsl"] = self.lsl_clock() if self.lsl_clock else None
+            rec["onset_time"], rec["onset_lsl"] = self.wall(), lsl
         self.current = rec["rating"]   # first visit: no marker; after Back: the answer given before
-        self.send(f"item_{self.items[self.index]['id']}_onset")
+        self.send(f"item_{self.items[self.index]['id']}_onset", lsl)
 
     def _leave(self):
         self.records[self.index]["time_on"] += self.now() - self.visit_onset
@@ -289,14 +356,21 @@ class VasRun:
         self._onset()
 
     def abort(self, status=ABORTED):
-        """Esc (ABORTED) or an unexpected error (ERROR). Answers given so far are kept."""
+        """Esc (ABORTED) or an unexpected error (ERROR). Answers given so far are kept. During the rest (rest
+        screen or cross) it sends rest_aborted and the rest stays not completed; afterwards vas_aborted."""
         if self.status in (COMPLETE, ABORTED, ERROR):
             return
+        in_rest = self.rest_pending
+        if self.status == RESTING:
+            self._close_rest(completed=False)
         if self.index is not None:
             self._leave()
         self.index, self.current = None, None
         self.status, self.ended = status, self.wall()
-        self.send("vas_aborted")
+        if in_rest:
+            self.send("rest_aborted", self.rest["end_lsl"])
+        else:
+            self.send("vas_aborted")
 
     def n_answered(self):
         return sum(rec["rating"] is not None for rec in self.records)
@@ -367,6 +441,10 @@ def app_version(root=ROOT):
     return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else "unknown"
 
 
+def _iso_ms(t):
+    return t.isoformat(timespec="milliseconds") if t else None
+
+
 class Output:
     """The run's CSV and JSON sidecar. save() rewrites both from the VasRun (after every answer and at the end)."""
 
@@ -396,14 +474,27 @@ class Output:
             "rating_started": run.started.isoformat(timespec="seconds") if run.started else None,
             "ended": run.ended.isoformat(timespec="seconds") if run.ended else None,
             "csv_file": self.csv_path.name,
+            "rest_seconds": run.rest_seconds,
+            "rest_completed": run.rest["completed"],
+            "rest_start": _iso_ms(run.rest["start"]), "rest_start_lsl": run.rest["start_lsl"],
+            "rest_end": _iso_ms(run.rest["end"]), "rest_end_lsl": run.rest["end_lsl"],
+            "rest_duration_s": None if run.rest["duration"] is None else round(run.rest["duration"], 3),
             "instructions": s["instructions"], "thank_you": s["thank_you"],
             "items": [dict(item, index=n) for n, item in enumerate(s["items"], 1)],
             "scale": {"min": SCALE_MIN, "max": SCALE_MAX, "left": "min", "right": "max", "continuous": True,
                       "number_shown": False, "initial_marker": None, "item_order": "fixed, as listed"},
             "columns": COLUMN_NOTES,
+            "rest_notes": {
+                "rest_seconds": "planned rest (fixation cross) before the ratings; 0 = no rest",
+                "rest_completed": "true: the cross stayed for rest_seconds; false: quit during the rest; "
+                                  "null: no rest",
+                "rest_start / rest_end": "local wall-clock time the cross appeared / ended (or was quit)",
+                "rest_start_lsl / rest_end_lsl": "LSL clock at the same moments, as in the rest_start / "
+                                                 "rest_end (rest_aborted) markers",
+            },
             "lsl": {"available": self.lsl_available, "name": LSL_NAME, "type": LSL_TYPE, "source_id": LSL_SOURCE,
-                    "markers": ["vas_start", "item_<id>_onset", "item_<id>_response_<rating>",
-                                "vas_end", "vas_aborted"]},
+                    "markers": ["rest_start", "rest_end", "rest_aborted", "vas_start", "item_<id>_onset",
+                                "item_<id>_response_<rating>", "vas_end", "vas_aborted"]},
             "screen": self.screen,
         }
 
@@ -536,7 +627,10 @@ class VasView:
         self.frame.pack(fill="both", expand=True)
         root.bind("<Escape>", lambda e: self.ask_quit())
         root.protocol("WM_DELETE_WINDOW", self.ask_quit)
-        self.show_instructions()
+        if self.run.rest_pending:
+            self.show_rest_screen()
+        else:
+            self.show_instructions()
         root.lift()
         root.focus_force()
         root.after(300, root.focus_force)
@@ -562,6 +656,42 @@ class VasView:
                  wraplength=int(self.W * 0.72), justify="center").pack(padx=40)
         self.button(self.frame, "Start", self.start).pack(pady=(int(self.H * 0.08), 0))
         tk.Frame(self.frame, bg=BG).pack(expand=True, fill="both")
+
+    def show_rest_screen(self):
+        """For the RA: what the participant is to do, and Start."""
+        self.clear()
+        self.screen = "rest_intro"
+        tk = self.tk
+        tk.Frame(self.frame, bg=BG).pack(expand=True, fill="both")
+        text = REST_TEXT.format(duration=duration_text(self.run.rest_seconds))
+        tk.Label(self.frame, text=text, font=self.f_text, bg=BG, fg=INK, wraplength=int(self.W * 0.72),
+                 justify="center").pack(padx=40)
+        self.button(self.frame, "Start", self.start_rest).pack(pady=(int(self.H * 0.08), 0))
+        tk.Frame(self.frame, bg=BG).pack(expand=True, fill="both")
+
+    def start_rest(self):
+        """Only a central fixation cross on the plain background: no countdown, no mouse pointer."""
+        self.clear()
+        self.screen = "rest"
+        c = self.tk.Canvas(self.frame, width=self.W, height=self.H, bg=BG, highlightthickness=0, cursor="none")
+        c.pack(fill="both", expand=True)
+        cx, cy = self.W // 2, self.H // 2
+        arm, width = max(20, int(self.H * 0.04)), max(4, int(self.H * 0.007))
+        c.create_line(cx - arm, cy, cx + arm, cy, width=width, fill=INK)
+        c.create_line(cx, cy - arm, cx, cy + arm, width=width, fill=INK)
+        self.root.update_idletasks()
+        self.run.start_rest()
+        self.save()
+        self.rest_tick()
+
+    def rest_tick(self):
+        if self.screen != "rest" or self.run.status != RESTING:
+            return
+        if self.run.end_rest():
+            self.save()
+            self.show_instructions()
+            return
+        self.root.after(max(1, int(self.run.rest_remaining() * 1000)), self.rest_tick)
 
     def start(self):
         self.run.start()
@@ -686,11 +816,24 @@ class VasView:
             self.close()
             return
         from tkinter import messagebox
-        if messagebox.askyesno("Quit ratings?", "Quit ratings?\n\nThe answers given so far are saved and the "
-                               "file is marked as aborted.", parent=self.root, default="no"):
-            done = self.run.n_answered()
+        if self.run.rest_pending:
+            title = "Quit?"
+            text = "Quit?\n\nThe rest is stopped, no ratings are asked, and the file is marked as aborted."
+        else:
+            title = "Quit ratings?"
+            text = "Quit ratings?\n\nThe answers given so far are saved and the file is marked as aborted."
+        if messagebox.askyesno(title, text, parent=self.root, default="no"):
+            done, in_rest = self.run.n_answered(), self.run.status == RESTING
+            elapsed = self.run.rest_seconds - self.run.rest_remaining()
+            rest_pending = self.run.rest_pending
             self.run.abort()
-            self.output.status_note = f"quit with Esc after {done} of {len(self.run.items)} items"
+            if in_rest:
+                self.output.status_note = (f"quit with Esc during the rest, after {elapsed:.0f} of "
+                                           f"{self.run.rest_seconds} s")
+            elif rest_pending:
+                self.output.status_note = "quit with Esc on the rest screen, before the rest started"
+            else:
+                self.output.status_note = f"quit with Esc after {done} of {len(self.run.items)} items"
             self.save()
             self.exit_code = 1
             self.close()
@@ -750,8 +893,13 @@ def main(argv=None, data_dir=DATA_DIR):
         root.destroy()
         if values is None:
             return 1
+        values, problems = validate_args(values["participant"], values["session"], values["set"],
+                                         args.rest_seconds)
+        if problems:
+            show_error("VAS ratings", "Cannot start the ratings:\n" + "\n".join(problems))
+            return 1
     else:
-        values, problems = validate_args(args.participant, args.session, args.set_name)
+        values, problems = validate_args(args.participant, args.session, args.set_name, args.rest_seconds)
         if problems:
             show_error("VAS ratings", "Cannot start the ratings:\n" + "\n".join(problems))
             return 1
@@ -766,7 +914,7 @@ def main(argv=None, data_dir=DATA_DIR):
     try:
         output = Output(item_set, values["participant"], values["session"], data_dir=data_dir,
                         lsl_available=send is not None, screen=screen_info(root, args.windowed))
-        run = VasRun(item_set["items"], lsl_clock=lsl_clock, send=send)
+        run = VasRun(item_set["items"], lsl_clock=lsl_clock, send=send, rest_seconds=values["rest_seconds"])
         output.save(run)
         view = VasView(root, run, output, item_set, windowed=args.windowed)
     except Exception:  # noqa: BLE001
@@ -777,7 +925,7 @@ def main(argv=None, data_dir=DATA_DIR):
     root.report_callback_exception = lambda exc, value, tb: view.fail(
         "".join(traceback.format_exception(exc, value, tb)))
     root.mainloop()
-    if run.status in (RUNNING, NOT_STARTED):   # window closed some other way
+    if run.status in (RUNNING, NOT_STARTED, RESTING):   # window closed some other way
         run.abort()
         output.status_note = output.status_note or "window closed before the end"
         output.save(run)
