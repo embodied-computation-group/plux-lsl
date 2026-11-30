@@ -297,7 +297,7 @@ def fake_app(tmp_path, monkeypatch, physio):
     now = [datetime.datetime(2026, 12, 1, 10, 0, 0)]
     monkeypatch.setattr(sr, "clock", lambda: now[0])
     p = protocol(tmp_path, [step("restvas", launch={"command": ["x.exe"]}, physio=physio)])
-    app = types.SimpleNamespace(protocol=p, session=sr.Session(p, WHO, now=lambda: now[0]), open_runs={},
+    app = types.SimpleNamespace(protocol=p, session=sr.Session(p, WHO, now=lambda: now[0]), open_runs={}, afters={},
                                 procs={}, update_live_lines=lambda: None, root=types.SimpleNamespace(bell=lambda: None),
                                 exits=[])
     app.proc_exited = lambda sid, proc: app.exits.append((sid, proc["code"]))
