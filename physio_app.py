@@ -47,13 +47,13 @@ import handoff
 PRESETS = {
     "Rest - baseline": {"task": "restbaseline", "minutes": 15, "markers": None, "flow": False},
     "Rest - peak": {"task": "restpeak", "minutes": 15, "markers": None, "flow": False},
-    "Rest - 5 min": {"task": "rest5min", "minutes": 5, "markers": None, "flow": False},
     "RRST": {"task": "rrst", "minutes": None, "markers": "RRST", "flow": True,
              "end": "session_end"},           # session_end_<status>
     "Effort task (dynamometer)": {"task": "effortreward", "minutes": None, "markers": "EffortReward",
                                   "flow": False, "end": "task_end"},     # task_end, task_end_early
     "HRD": {"task": "hrd", "minutes": None, "markers": "HRD", "flow": False,
             "end": "HRD_end"},                # HRD_end, HRD_end_early <reason>
+    "Rest + VAS": {"task": "restvas", "minutes": None, "markers": None, "flow": False},  # vas_ratings.py
     "PVT 1 (web)": {"task": "pvt1", "minutes": None, "markers": None, "flow": False},
     "PVT 2 (web)": {"task": "pvt2", "minutes": None, "markers": None, "flow": False},
     "PVT 3 (web)": {"task": "pvt3", "minutes": None, "markers": None, "flow": False},

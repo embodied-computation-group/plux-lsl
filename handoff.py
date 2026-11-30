@@ -43,16 +43,19 @@ STATUS_STALE_S = 8       # the runner calls the recorder "not answering" after t
 RECORDINGS = {
     "Rest - baseline": "timed",
     "Rest - peak": "timed",
-    "Rest - 5 min": "timed",
     "RRST": "task",
     "Effort task (dynamometer)": "task",
     "HRD": "task",
+    "Rest + VAS": "untimed",
     "PVT 1 (web)": "untimed",
     "PVT 2 (web)": "untimed",
     "PVT 3 (web)": "untimed",
 }
-# step "physio" control -> the recording kind it needs
-CONTROLS = {"task": "task", "start": "timed", "start_stop": "untimed"}
+# step "physio" control -> the recording kind it needs. task: the task's markers start and stop it; start:
+# the runner starts it, the recorder's timer stops it; start_stop: the runner starts it at Start and stops it
+# at Done; while_running: the runner starts it just after launching the step's program and stops it a few
+# seconds after the program exits (Done also stops it).
+CONTROLS = {"task": "task", "start": "timed", "start_stop": "untimed", "while_running": "untimed"}
 
 
 def now_clock():

@@ -34,20 +34,23 @@ def problems_of(raw, root):
 
 SHORTCUTS = {"hrd": "HRD (Heart Rate Discrimination).lnk", "rrst": "RRST (MATLAB).lnk",
              "effort": "Effort task (dynamometer).lnk"}
-ORDERS = {"full-battery": ["rest", "hrd", "rrst", "effort"], "physio-hrd-rrst": ["rest", "hrd", "rrst"],
-          "rrst-only": ["rrst"]}
+ORDERS = {"physio-hrd-rrst": ["rest", "hrd", "rrst"], "rrst-only": ["rrst"]}   # Desktop-shortcut protocols
+FULL_BATTERY = ["tests", "samples-pre", "administration", "samples-10", "rest-vas", "pvt1", "effort", "samples-60",
+                "pvt2", "hrd", "samples-110", "rrst", "samples-155", "relaxation", "samples-175", "pvt3", "departure"]
 
 
 def test_shipped_protocols_load_and_are_marked_provisional():
-    assert set(ORDERS) <= set(sr.protocol_names())
-    for name, order in ORDERS.items():
+    assert set(ORDERS) | {"full-battery"} <= set(sr.protocol_names())
+    for name, order in dict(ORDERS, **{"full-battery": FULL_BATTERY}).items():
         p = sr.load_protocol(name)
         assert [s["id"] for s in p["steps"]] == order
         assert "PROVISIONAL" in p["order_status"]
         assert p["log_dir"] == (sr.ROOT / "logs" / "session_runner").resolve()
         assert p["participant_digits_only"] is True   # every shipped protocol contains RRST
-        for step in p["steps"]:   # nothing to open, or a shortcut file name on the Desktop
+    for name in ORDERS:   # still launched from the Desktop shortcuts, the RA types the values
+        for step in sr.load_protocol(name)["steps"]:
             assert step["launch"] is None if step["id"] == "rest" else step["launch"] == {"open": SHORTCUTS[step["id"]]}
+            assert step["physio"] is None and step["kind"] == "task"
 
 
 def test_shipped_protocols_name_no_site():
@@ -406,9 +409,9 @@ def test_error_file_goes_to_the_log_folder(tmp_path):
 
 def test_check_command_without_and_with_the_shortcuts(capsys, tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    assert sr.main(["--check", "full-battery"]) == 1
+    assert sr.main(["--check", "physio-hrd-rrst"]) == 1
     out = capsys.readouterr().out
-    assert "TODO  hrd" in out and "TODO  rrst" in out and "TODO  effort" in out and "ok    rest" in out
+    assert "TODO  hrd" in out and "TODO  rrst" in out and "ok    rest" in out
     (tmp_path / "Desktop").mkdir()
     for name in SHORTCUTS.values():
         (tmp_path / "Desktop" / name).write_text("x")

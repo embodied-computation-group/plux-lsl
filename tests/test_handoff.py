@@ -31,7 +31,7 @@ def test_recording_names_match_the_recorders_presets():
         p = physio_app.PRESETS[name]
         expected = "timed" if p["minutes"] is not None else "task" if p["markers"] else "untimed"
         assert kind == expected, name
-    assert physio_app.PRESETS["Rest - 5 min"]["minutes"] == 5
+    assert physio_app.PRESETS["Rest + VAS"]["minutes"] is None and "Rest - 5 min" not in physio_app.PRESETS
     assert physio_app.PRESETS["Rest - baseline"]["minutes"] == physio_app.PRESETS["Rest - peak"]["minutes"] == 15
 
 
@@ -44,7 +44,7 @@ def test_runner_file_is_written_atomically_and_seq_only_grows_on_change(tmp_path
     assert link.values("hrd", "HRD", "HRD") == 2
     assert link.values("hrd", "HRD", "HRD") == 2          # the same step screen redrawn: no new seq
     assert link.values("hrd", "HRD", "HRD", force=True) == 3   # Start pressed: sent again
-    link.start_run("rest-1", "rest", "Rest", "Rest - 5 min")
+    link.start_run("rest-1", "rest", "Rest", "Rest - peak")
     link.stop_run("rest-1")
     link.stop_run("rest-1")
     data = handoff.read_json(tmp_path / "runner.json")
@@ -107,12 +107,12 @@ def test_unknown_recording_type_leaves_the_recorders_choice(tmp_path):
 def test_a_run_starts_once_when_checking(tmp_path):
     clock = Clock(T0 + datetime.timedelta(seconds=30))
     link, rec = runner(tmp_path, clock), RecorderLink(T0)
-    link.start_run("rest-1", "rest", "Resting physiology", "Rest - 5 min")
+    link.start_run("rest-1", "rest", "Resting physiology", "Rest + VAS")
     data = handoff.read_json(link.path)
     d = rec.decide(data, clock.add(1), "idle")
     assert d.start is None and "click 1 Check signals" in d.note and d.fill is not None
     d = rec.decide(data, clock.add(10), "checking")
-    assert d.start["id"] == "rest-1" and d.start["recording"] == "Rest - 5 min"
+    assert d.start["id"] == "rest-1" and d.start["recording"] == "Rest + VAS"
     assert (d.start["participant"], d.start["session"]) == ("0007", "1")
     assert rec.decide(data, clock.add(1), "checking").start is None    # never twice
 
@@ -131,7 +131,7 @@ def test_a_run_waits_for_a_recording_in_progress_then_starts(tmp_path):
 def test_a_run_not_started_in_time_is_dropped_with_a_note(tmp_path):
     clock = Clock(T0 + datetime.timedelta(seconds=30))
     link, rec = runner(tmp_path, clock), RecorderLink(T0)
-    link.start_run("rest-1", "rest", "Rest", "Rest - 5 min")
+    link.start_run("rest-1", "rest", "Rest", "Rest - peak")
     data = handoff.read_json(link.path)
     rec.decide(data, clock.add(1), "idle")
     d = rec.decide(data, clock.add(handoff.START_WAIT_S + 1), "idle")
@@ -143,7 +143,7 @@ def test_a_run_not_started_in_time_is_dropped_with_a_note(tmp_path):
 def test_a_run_asked_for_before_the_recorder_was_opened_never_starts(tmp_path):
     clock = Clock()
     link = runner(tmp_path, clock)
-    link.start_run("rest-1", "rest", "Rest", "Rest - 5 min")
+    link.start_run("rest-1", "rest", "Rest", "Rest - peak")
     rec = RecorderLink(T0 + datetime.timedelta(seconds=20))      # opened 20 s after the request
     d = rec.decide(handoff.read_json(link.path), clock.add(25), "checking")
     assert d.start is None and d.fill is not None                # the values are still filled in

@@ -1,76 +1,226 @@
 {
-  "_note": "Step order rest -> HRD -> RRST -> effort is PROVISIONAL until Micah confirms. Launch targets are shortcut file names on the current user's Desktop; check with: .venv\\Scripts\\python.exe session_runner.py --check full-battery",
+  "_note": "One visit (all three visits identical). Times are minutes from administration (the time-zero step). HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. PVT launches are pending until the web address is known. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check full-battery",
   "name": "Full battery",
-  "order_status": "Step order PROVISIONAL - confirm with Micah",
+  "order_status": "Counterbalance rule PROVISIONAL (participant_parity) - confirm with Micah",
   "log_dir": "logs/session_runner",
   "devices": ["physio_recorder", "rrst_teensy", "sensorbridge"],
   "participant_digits_only": true,
+  "language": "english",
+  "counterbalance": {"steps": ["hrd", "rrst"], "rule": "participant_parity"},
   "steps": [
     {
-      "id": "rest",
-      "title": "Resting physiology (15 min)",
-      "instructions": "Everything for this step happens in the Physio Recorder. Fill in Participant and Session, pick the rest recording below, click 1 Check signals and wait until every channel title is green. Then click 2 Start recording in the Physio Recorder AND press Start here. Press Done when the Physio Recorder says Finished and the Last recording panel shows PASS.",
+      "id": "tests",
+      "kind": "info",
+      "at": "-60 min",
+      "title": "Tests and cannula",
+      "instructions": "Before administration. Tick each one when it is done, then press Done.",
+      "prompts": [
+        "Drug, alcohol and pregnancy tests done",
+        "Cannula in"
+      ],
+      "launch": null
+    },
+    {
+      "id": "samples-pre",
+      "kind": "info",
+      "at": "-60 min",
+      "title": "Blood sample and questionnaires (before administration)",
+      "instructions": "Tick each blood sample and each questionnaire when it is done, then press Done. Something missing: Problem... with a note.",
+      "prompts": [
+        "Blood: pharmacokinetics",
+        "Blood: inflammatory cytokines",
+        "Blood: metabolomics",
+        "DEQ", "CAES", "MCQ", "STICSA", "MIE", "PHQ-9", "GAD-7", "PANAS", "CFS", "AES", "BFI-10"
+      ],
+      "launch": null
+    },
+    {
+      "id": "administration",
+      "kind": "info",
+      "at": "0 min",
+      "time_zero": true,
+      "title": "THC or placebo administration (vapour)",
+      "instructions": "Give the vapour as the study procedure says. Press Done right after the participant has finished: the clock for the rest of the visit starts then, and every step's time shows in the list on the left.",
+      "prompts": [
+        "Administration finished"
+      ],
+      "launch": null
+    },
+    {
+      "id": "samples-10",
+      "kind": "info",
+      "at": "+10 min",
+      "title": "Blood sample and questionnaires (+10)",
+      "instructions": "Tick each blood sample and each questionnaire when it is done, then press Done.",
+      "prompts": [
+        "Blood: pharmacokinetics",
+        "Blood: metabolomics",
+        "DEQ", "CAES", "STICSA"
+      ],
+      "launch": null
+    },
+    {
+      "id": "rest-vas",
+      "at": "+10\u201315 min",
+      "title": "Rest (5 min) + body ratings",
+      "instructions": "Click 1 Check signals in the Physio Recorder and wait until every channel title is green. Then press Start here: the body ratings app opens with participant and session filled in, and a few seconds later the Physio Recorder starts recording by itself. Click Start in the ratings app: the participant sees a fixation cross for 5 minutes, then answers six sliders. The recording stops by itself a few seconds after the ratings app closes. Press Done when the Physio Recorder's Last recording panel shows PASS.",
       "prompts": [
         "Hub off the charger and switched on",
         "Belt (port 1) and ECG electrodes (port 2) on the participant",
-        "Every channel title is green in the Physio Recorder"
+        "Physio Recorder: 1 Check signals clicked, every channel title green"
       ],
-      "launch": null,
-      "type_into_task": [
-        ["Physio Recorder > Participant", "{participant}"],
-        ["Physio Recorder > Session", "{session}"],
-        ["Physio Recorder > Recording", "Rest - baseline"]
-      ]
+      "launch": {
+        "command": ["C:\\cannabodies\\plux-lsl\\.venv\\Scripts\\pythonw.exe", "vas_ratings.py", "--participant", "{participant}", "--session", "{session}", "--set", "rest-body", "--rest-seconds", "300"],
+        "cwd": "C:\\cannabodies\\plux-lsl"
+      },
+      "physio": {"recording": "Rest + VAS", "control": "while_running"}
+    },
+    {
+      "id": "pvt1",
+      "at": "+20 min",
+      "title": "PVT (1)",
+      "instructions": "Press Start here: the PVT opens in the browser with participant and session in its address, and the Physio Recorder starts recording. Press Done when the PVT says it has finished: that also stops the recording.",
+      "prompts": [
+        "Physio Recorder: 1 Check signals clicked, every channel title green"
+      ],
+      "launch": {"open": "https://FILL IN/pvt?participant={participant}&session={session}", "pending": "PVT web address not known yet"},
+      "physio": {"recording": "PVT 1 (web)", "control": "start_stop"}
+    },
+    {
+      "id": "effort",
+      "at": "+25 min",
+      "title": "Effort task (Arm Specific Learning Task)",
+      "instructions": "Click 1 Check signals in the Physio Recorder and wait until every channel title is green. Then press Start here: the effort task opens with participant and session filled in (its first dialog is skipped). Recording starts by itself. Press Done when the task has finished and the Last recording panel shows PASS.",
+      "prompts": [
+        "Dynamometer connected",
+        "Physio Recorder: 1 Check signals clicked, every channel title green"
+      ],
+      "launch": {
+        "command": ["C:\\cannabodies\\effort-reward-dynamometer\\windows\\run_task.bat", "--participant", "{participant}", "--session", "{session}"],
+        "cwd": "C:\\cannabodies\\effort-reward-dynamometer"
+      },
+      "physio": {"recording": "Effort task (dynamometer)"}
+    },
+    {
+      "id": "samples-60",
+      "kind": "info",
+      "at": "+60 min",
+      "title": "Blood sample and questionnaires (+60)",
+      "instructions": "Tick each blood sample and each questionnaire when it is done, then press Done.",
+      "prompts": [
+        "Blood: pharmacokinetics",
+        "Blood: metabolomics",
+        "DEQ", "CAES", "MIE", "PANAS"
+      ],
+      "launch": null
+    },
+    {
+      "id": "pvt2",
+      "at": "+60 min",
+      "title": "PVT (2)",
+      "instructions": "Press Start here: the PVT opens in the browser with participant and session in its address, and the Physio Recorder starts recording. Press Done when the PVT says it has finished: that also stops the recording.",
+      "prompts": [
+        "Physio Recorder: 1 Check signals clicked, every channel title green"
+      ],
+      "launch": {"open": "https://FILL IN/pvt?participant={participant}&session={session}", "pending": "PVT web address not known yet"},
+      "physio": {"recording": "PVT 2 (web)", "control": "start_stop"}
     },
     {
       "id": "hrd",
+      "at": "+80 min",
       "title": "HRD (heart rate discrimination)",
-      "instructions": "In the Physio Recorder pick HRD, click 1 Check signals and wait until every channel title is green. Then press Start here: HRD opens. Fill in its dialog with the values below. Recording starts by itself. Press Done when HRD has finished and the Physio Recorder's Last recording panel shows PASS.",
+      "instructions": "Click 1 Check signals in the Physio Recorder (it now shows HRD) and wait until every channel title is green. Then press Start here: HRD opens with participant and session filled in (no dialog). Recording starts by itself. Press Done when HRD has finished and the Physio Recorder's Last recording panel shows PASS. If HRD shows an error box (for example: this participant and session already has a folder), read it, press Problem... and tell the researcher.",
       "prompts": [
-        "Physio Recorder: HRD picked, every channel title green"
+        "Physio Recorder: 1 Check signals clicked, every channel title green"
       ],
-      "launch": {"open": "HRD (Heart Rate Discrimination).lnk"},
-      "type_into_task": [
-        ["Physio Recorder > Recording", "HRD"],
-        ["HRD > Participant (letters and digits)", "{participant}"],
-        ["HRD > Session (letters and digits)", "{session}"],
-        ["HRD > Heart signal from", "PLUX ECG (default)"],
-        ["HRD > Language", "english"],
-        ["HRD > Response device", "mouse"]
-      ]
+      "launch": {
+        "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "hrd_launcher.py", "--participant", "{participant}", "--session", "{session}", "--signal", "plux", "--language", "{language}", "--response", "mouse"],
+        "cwd": "C:\\cannabodies\\cardioception"
+      },
+      "physio": {"recording": "HRD"}
+    },
+    {
+      "id": "samples-110",
+      "kind": "info",
+      "at": "+110 min",
+      "title": "Blood sample and questionnaires (+110)",
+      "instructions": "Tick each blood sample and each questionnaire when it is done, then press Done.",
+      "prompts": [
+        "Blood: pharmacokinetics",
+        "Blood: metabolomics",
+        "DEQ", "CAES", "STICSA"
+      ],
+      "launch": null
     },
     {
       "id": "rrst",
+      "at": "+125 min",
       "title": "RRST (breathing resistance)",
-      "instructions": "In the Physio Recorder pick RRST, click 1 Check signals and wait for green; ask for one or two test breaths through the mouthpiece and check that the Flow trace shows them. Then press Start here: RRST opens in MATLAB and asks three questions; type the values below and press Enter after each. Recording starts by itself and stops a few seconds after RRST finishes. Press Done when the Last recording panel shows PASS.",
+      "instructions": "Click 1 Check signals in the Physio Recorder (it now shows RRST) and wait for green; ask for one or two test breaths through the mouthpiece and check that the Flow trace shows them. Then press Start here: RRST opens in MATLAB with subject ID, session and language passed in (no questions to answer). Recording starts by itself and stops a few seconds after RRST finishes. Press Done when the Last recording panel shows PASS.",
       "prompts": [
         "RRST device and SensorBridge plugged in",
         "Tube in, wedge parked",
         "Flow sensor arrow points toward the participant",
-        "Physio Recorder: RRST picked, signals green, test breaths seen in Flow"
+        "Physio Recorder: signals green, test breaths seen in Flow"
       ],
-      "launch": {"open": "RRST (MATLAB).lnk"},
-      "type_into_task": [
-        ["Physio Recorder > Recording", "RRST"],
-        ["RRST > subject ID", "{participant}"],
-        ["RRST > Session number", "{session}"],
-        ["RRST > Language", "e"]
-      ]
+      "launch": {
+        "command": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:\\cannabodies\\launchers\\Start-RRST.ps1", "-Participant", "{participant}", "-Session", "{session}", "-Language", "e"],
+        "returns": "started"
+      },
+      "physio": {"recording": "RRST"}
     },
     {
-      "id": "effort",
-      "title": "Effort task (dynamometer)",
-      "instructions": "In the Physio Recorder pick Effort task (dynamometer), click 1 Check signals and wait until every channel title is green. Then press Start here: the effort task opens. Replace the values in its first dialog with the ones below. Recording starts by itself. Press Done when the task has finished and the Last recording panel shows PASS.",
+      "id": "samples-155",
+      "kind": "info",
+      "at": "+155 min",
+      "title": "Blood sample and questionnaires (+155)",
+      "instructions": "Tick the blood sample and each questionnaire when it is done, then press Done.",
       "prompts": [
-        "Dynamometer connected",
-        "Physio Recorder: Effort task picked, every channel title green"
+        "Blood: pharmacokinetics",
+        "DEQ", "CAES", "STICSA"
       ],
-      "launch": {"open": "Effort task (dynamometer).lnk"},
-      "type_into_task": [
-        ["Physio Recorder > Recording", "Effort task (dynamometer)"],
-        ["Effort task > participant_ID", "{participant}"],
-        ["Effort task > session", "{session}"]
-      ]
+      "launch": null
+    },
+    {
+      "id": "relaxation",
+      "kind": "info",
+      "at": "+155 min",
+      "title": "Relaxation",
+      "instructions": "Press Done when the relaxation has finished.",
+      "prompts": [],
+      "launch": null
+    },
+    {
+      "id": "samples-175",
+      "kind": "info",
+      "at": "+175 min",
+      "title": "Blood sample and questionnaires (+175)",
+      "instructions": "Tick each blood sample and each questionnaire when it is done, then press Done.",
+      "prompts": [
+        "Blood: pharmacokinetics",
+        "Blood: inflammatory cytokines",
+        "DEQ", "CAES", "MCQ", "STICSA", "Blinding"
+      ],
+      "launch": null
+    },
+    {
+      "id": "pvt3",
+      "at": "+175 min",
+      "title": "PVT (3)",
+      "instructions": "Press Start here: the PVT opens in the browser with participant and session in its address, and the Physio Recorder starts recording. Press Done when the PVT says it has finished: that also stops the recording.",
+      "prompts": [
+        "Physio Recorder: 1 Check signals clicked, every channel title green"
+      ],
+      "launch": {"open": "https://FILL IN/pvt?participant={participant}&session={session}", "pending": "PVT web address not known yet"},
+      "physio": {"recording": "PVT 3 (web)", "control": "start_stop"}
+    },
+    {
+      "id": "departure",
+      "kind": "info",
+      "title": "Departure",
+      "instructions": "Press Done when the participant has left. The next screen is the session summary.",
+      "prompts": [],
+      "launch": null
     }
   ]
 }

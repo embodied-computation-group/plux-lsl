@@ -39,9 +39,9 @@ def test_not_end_markers(label, prefix):
 def test_every_task_preset_has_an_end_prefix_and_rest_presets_none():
     import physio_app
     ends = {name: p.get("end") for name, p in physio_app.PRESETS.items()}
-    assert ends == {"Rest - baseline": None, "Rest - peak": None, "Rest - 5 min": None, "RRST": "session_end",
+    assert ends == {"Rest - baseline": None, "Rest - peak": None, "RRST": "session_end",
                     "Effort task (dynamometer)": "task_end", "HRD": "HRD_end",
-                    "PVT 1 (web)": None, "PVT 2 (web)": None, "PVT 3 (web)": None}   # web tasks: no markers
+                    "Rest + VAS": None, "PVT 1 (web)": None, "PVT 2 (web)": None, "PVT 3 (web)": None}   # web tasks: no markers
 
 
 def test_stops_after_the_grace_following_the_end_marker():

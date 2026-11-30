@@ -4,11 +4,14 @@ Start it from windows\\session_runner.bat [protocol], or:
     .venv\\Scripts\\pythonw.exe session_runner.py [--protocol full-battery] [--demo]
     .venv\\Scripts\\python.exe session_runner.py --check full-battery   (no window: list what is not set up)
 
-Screens: start (RA initials, participant, session) -> device check -> one screen per protocol step
-(instructions, tick boxes, Start opens the task, Done / Problem; a list of all steps on the left opens any of
-them, so the protocol's order is only the default) -> end summary. It does not control the
-Physio Recorder (that starts and stops recording by itself) and never passes anything to the tasks: it
-shows what to type. Session log (text + JSON) per session in the protocol's log_dir.
+Screens: start (RA initials, participant, session; the counterbalanced order) -> device check -> one screen
+per protocol step (instructions, tick boxes, Start opens the task with participant / session passed in,
+Done / Problem; a list of all steps on the left opens any of them, so the protocol's order is only the
+default) -> end summary. Checklist steps (kind "info": questionnaires, blood samples) have tick boxes and
+Done only; one step can be the time zero (administration), after which every step's scheduled time shows.
+Steps with "physio" hand participant, session and the recording type to the Physio Recorder (handoff.py),
+and start / stop the recordings that have no task markers. Session log (text + JSON) per session in the
+protocol's log_dir.
 """
 
 import argparse
@@ -22,14 +25,21 @@ import subprocess
 import sys
 import threading
 import traceback
+import urllib.parse
 from pathlib import Path
+
+import handoff
 
 ROOT = Path(__file__).resolve().parent
 PROTOCOL_DIR = ROOT / "protocols"
 DEFAULT_LOG_DIR = "logs/session_runner"
 PLACEHOLDER = "FILL IN"   # a launch value containing this has not been set up on this PC yet
-TOKENS = ("participant", "session", "initials")   # {participant} etc. in type_into_task values
+TOKENS = ("participant", "session", "initials", "ra", "language")   # {participant} etc.; {ra} = {initials}
+DEFAULT_LANGUAGE = "english"
 DEMO_LAUNCH = {"command": ["notepad.exe"]}
+SCRIPT_EXT = (".py", ".ps1", ".bat", ".cmd", ".m")   # command arguments that name a file --check looks for
+RULES = ("participant_parity", "session_parity", "ask")   # counterbalance rules
+AT_RE = re.compile(r"([+-]?)(\d{1,3})(?:\s*[\u2013-]\s*(\d{1,3}))?\s*min")   # "+20 min", "-60 min", "+10-15 min"
 
 # name -> (shown name, what to do when it is red, USB (VID, PID) or None for the Physio Recorder window)
 DEVICES = {
@@ -42,8 +52,12 @@ PHYSIO_TITLE = "Physio Recorder"   # physio_app.py's window title
 
 NOT_STARTED, STARTED, DONE, PROBLEM, SKIPPED = "not started", "started", "done", "problem", "skipped"
 FINISHED = (DONE, PROBLEM, SKIPPED)   # the RA has dealt with the step (Next step is allowed)
-STEP_KEYS = {"id", "title", "instructions", "prompts", "launch", "type_into_task"}
-TOP_KEYS = {"name", "order_status", "log_dir", "devices", "participant_digits_only", "steps"}
+STEP_KEYS = {"id", "title", "instructions", "prompts", "launch", "type_into_task", "kind", "at", "time_zero",
+             "physio"}
+TOP_KEYS = {"name", "order_status", "log_dir", "devices", "participant_digits_only", "steps", "language",
+            "counterbalance"}
+LAUNCH_KEYS = {"open", "command", "cwd", "pending", "returns"}
+RETURNS = ("end", "started")   # the launched program exits when the task ends / once it has started the task
 
 
 class ProtocolError(Exception):
@@ -85,12 +99,28 @@ def _strip_notes(value):
     return value
 
 
+def _check_tokens(text, where, what, problems):
+    for token in re.findall(r"\{(\w*)\}", text):
+        if token not in TOKENS:
+            problems.append(f"{where}: unknown {{{token}}} in {what} (use "
+                            + ", ".join("{" + t + "}" for t in TOKENS) + ")")
+
+
 def _check_launch(launch, where, problems):
     if launch is None:
         return
-    if not isinstance(launch, dict) or set(launch) - {"open", "command", "cwd"}:
-        problems.append(f"{where}: launch must be null, {{\"open\": path}} or {{\"command\": [...], \"cwd\": ...}}")
+    if not isinstance(launch, dict) or set(launch) - LAUNCH_KEYS:
+        problems.append(f"{where}: launch must be null, {{\"open\": path or URL}} or {{\"command\": [...], "
+                        "\"cwd\": ...}} (optional \"pending\", \"returns\")")
         return
+    if "pending" in launch and not (isinstance(launch["pending"], str) and launch["pending"].strip()):
+        problems.append(f"{where}: launch \"pending\" must say why, e.g. \"web address not known yet\"")
+    if launch.get("returns", "end") not in RETURNS:
+        problems.append(f"{where}: launch \"returns\" must be \"end\" (the program closes when the task ends) or "
+                        "\"started\" (it closes once it has started the task)")
+    for value in [launch.get("open"), launch.get("cwd")] + list(launch.get("command") or []):
+        if isinstance(value, str):
+            _check_tokens(value, where, "launch", problems)
     if ("open" in launch) == ("command" in launch):
         problems.append(f"{where}: launch needs exactly one of \"open\" or \"command\"")
     if "open" in launch and not (isinstance(launch["open"], str) and launch["open"].strip()):
@@ -156,12 +186,63 @@ def validate_protocol(raw, root=ROOT):
             problems.append(f"{where}: \"type_into_task\" must be a list of [\"what the task asks\", \"value\"] pairs")
             typed = []
         for _, value in typed:
-            for token in re.findall(r"\{(\w*)\}", value):
-                if token not in TOKENS:
-                    problems.append(f"{where}: unknown {{{token}}} in type_into_task (use "
-                                    + ", ".join("{" + t + "}" for t in TOKENS) + ")")
+            _check_tokens(value, where, "type_into_task", problems)
+        kind = step.get("kind", "task")
+        if kind not in ("task", "info"):
+            problems.append(f"{where}: \"kind\" must be \"task\" or \"info\" (a checklist step)")
+        at = step.get("at")
+        if at is not None and not (isinstance(at, str) and AT_RE.fullmatch(at.strip())):
+            problems.append(f"{where}: \"at\" must look like \"+20 min\", \"-60 min\" or \"+10-15 min\"")
+            at = None
+        time_zero = step.get("time_zero", False)
+        if not isinstance(time_zero, bool):
+            problems.append(f"{where}: \"time_zero\" must be true or false")
+            time_zero = False
+        physio = step.get("physio")
+        if physio is not None:
+            if not (isinstance(physio, dict) and not set(physio) - {"recording", "control"}
+                    and physio.get("recording") in handoff.RECORDINGS
+                    and physio.get("control", "task") in handoff.CONTROLS):
+                problems.append(f"{where}: \"physio\" must be {{\"recording\": one of "
+                                + ", ".join(handoff.RECORDINGS) + ", \"control\": "
+                                + " / ".join(handoff.CONTROLS) + "}")
+                physio = None
+            else:
+                physio = {"recording": physio["recording"], "control": physio.get("control", "task")}
+                need = handoff.CONTROLS[physio["control"]]
+                if handoff.RECORDINGS[physio["recording"]] != need:
+                    problems.append(f"{where}: physio control \"{physio['control']}\" needs a {need} recording; "
+                                    f"{physio['recording']} is {handoff.RECORDINGS[physio['recording']]}")
+                if physio["control"] == "while_running" and not (isinstance(step.get("launch"), dict)
+                                                                 and "command" in step["launch"]):
+                    problems.append(f"{where}: physio control \"while_running\" needs a \"command\" launch (the "
+                                    "recording runs while that program runs)")
+        if kind == "info" and (step.get("launch") is not None or physio is not None):
+            problems.append(f"{where}: a \"kind\": \"info\" step opens nothing (launch null, no physio)")
         clean_steps.append({"id": sid, "title": step.get("title"), "instructions": step.get("instructions"),
-                            "prompts": prompts, "launch": step.get("launch"), "type_into_task": typed})
+                            "prompts": prompts, "launch": step.get("launch"), "type_into_task": typed,
+                            "kind": kind, "at": at.strip() if at else None, "time_zero": time_zero,
+                            "physio": physio})
+    if sum(s["time_zero"] for s in clean_steps) > 1:
+        problems.append("only one step can have \"time_zero\": true")
+    language = raw.get("language", DEFAULT_LANGUAGE)
+    if not (isinstance(language, str) and re.fullmatch(r"[A-Za-z]+", language)):
+        problems.append("\"language\" must be a word, e.g. \"english\"")
+    counterbalance = raw.get("counterbalance")
+    if counterbalance is not None:
+        ids = [s["id"] for s in clean_steps]
+        cb_steps = counterbalance.get("steps") if isinstance(counterbalance, dict) else None
+        if not (isinstance(counterbalance, dict) and not set(counterbalance) - {"steps", "rule"}
+                and isinstance(cb_steps, list) and len(cb_steps) == 2 and len(set(cb_steps)) == 2
+                and all(c in ids for c in cb_steps)):
+            problems.append("\"counterbalance\" must be {\"steps\": [two step ids], \"rule\": "
+                            + " / ".join(RULES) + "}")
+            counterbalance = None
+        elif counterbalance.get("rule") not in RULES:
+            problems.append("counterbalance \"rule\" must be one of: " + ", ".join(RULES))
+            counterbalance = None
+        else:
+            counterbalance = {"steps": list(cb_steps), "rule": counterbalance["rule"]}
     try:
         log_dir = safe_log_dir(raw.get("log_dir") or DEFAULT_LOG_DIR, root)
     except ProtocolError as e:
@@ -170,7 +251,8 @@ def validate_protocol(raw, root=ROOT):
     if problems:
         raise ProtocolError("The protocol file has problems:\n- " + "\n- ".join(problems))
     return {"name": name.strip(), "order_status": raw.get("order_status", ""), "log_dir": log_dir,
-            "devices": devices, "participant_digits_only": digits_only, "steps": clean_steps}
+            "devices": devices, "participant_digits_only": digits_only, "steps": clean_steps,
+            "language": language, "counterbalance": counterbalance}
 
 
 def load_protocol(name_or_path, folder=PROTOCOL_DIR, root=ROOT, demo=False):
@@ -194,11 +276,109 @@ def load_protocol(name_or_path, folder=PROTOCOL_DIR, root=ROOT, demo=False):
     return protocol
 
 
-def fill(template, who):
-    """{participant}, {session}, {initials} replaced by what the RA entered."""
+def token_values(who, language=DEFAULT_LANGUAGE):
+    """What {participant}, {session}, {initials} / {ra} and {language} stand for."""
+    return {"participant": who["participant"], "session": who["session"], "initials": who["initials"],
+            "ra": who["initials"], "language": language}
+
+
+def fill(template, who, quote=False):
+    """{participant}, {session}, {initials} (also {ra}) and {language} replaced by their values (the tokens
+    who has; others are left as they are). quote: URL-encode each value (a web address)."""
+    values = dict(who)
+    if "initials" in values:
+        values.setdefault("ra", values["initials"])
     for token in TOKENS:
-        template = template.replace("{" + token + "}", who[token])
+        if token in values:
+            value = str(values[token])
+            template = template.replace("{" + token + "}", urllib.parse.quote(value, safe="") if quote else value)
     return template
+
+
+def is_url(value):
+    return bool(re.match(r"https?://", str(value).strip(), re.IGNORECASE))
+
+
+def filled_launch(launch, values):
+    """The launch with every {token} replaced: in each command argument, the folder, and an "open" path or
+    web address (URL-encoded there)."""
+    if launch is None:
+        return None
+    out = dict(launch)
+    if "open" in out:
+        out["open"] = fill(out["open"], values, quote=is_url(out["open"]))
+    if "command" in out:
+        out["command"] = [fill(c, values) for c in out["command"]]
+    if out.get("cwd"):
+        out["cwd"] = fill(out["cwd"], values)
+    return out
+
+
+def passes_values(step):
+    """The step's launch hands the participant to the task by itself (a {participant} in it)."""
+    launch = step["launch"] or {}
+    texts = [launch.get("open", ""), launch.get("cwd", "")] + list(launch.get("command", []))
+    return any("{participant}" in t for t in texts if t)
+
+
+# ---------------------------------------------------------------- counterbalancing and schedule
+
+def counterbalance_order(counterbalance, who, choice=None):
+    """(order of the two steps, reason text). The steps as listed in the protocol for an odd participant
+    (participant_parity) or session (session_parity), reversed for an even one; "ask": choice 0 = as
+    listed, 1 = reversed (picked on the start screen). Raises ValueError with a message for the RA."""
+    steps, rule = counterbalance["steps"], counterbalance["rule"]
+    if rule == "ask":
+        if choice not in (0, 1):
+            raise ValueError("Order: pick which task comes first")
+        return (list(steps) if choice == 0 else steps[::-1]), "picked by the RA"
+    field = "participant" if rule == "participant_parity" else "session"
+    digit = re.search(r"([0-9])$", who.get(field, ""))
+    if digit is None:
+        raise ValueError(f"{field.capitalize()}: must end in a digit (it sets the order of the tasks)")
+    odd = int(digit.group(1)) % 2 == 1
+    return (list(steps) if odd else steps[::-1]), f"{field} {who[field]} is {'odd' if odd else 'even'}"
+
+
+def apply_counterbalance(protocol, order, reason):
+    """The protocol with the counterbalanced steps in this order. The steps swap places in the list; each
+    place keeps its scheduled time ("at"), so the first task is always at the first place's time."""
+    cb = protocol["counterbalance"]
+    steps = protocol["steps"]
+    by_id = {s["id"]: s for s in steps}
+    places = [i for i, s in enumerate(steps) if s["id"] in cb["steps"]]
+    new = list(steps)
+    for place, sid in zip(places, order):
+        new[place] = dict(by_id[sid], at=steps[place]["at"])
+    result = {"rule": cb["rule"], "steps": list(cb["steps"]), "order": list(order), "reason": reason}
+    return dict(protocol, steps=new, counterbalance_result=result)
+
+
+def order_text(protocol, order):
+    titles = {s["id"]: s["title"] for s in protocol["steps"]}
+    return " first, then ".join(titles[i] for i in order)
+
+
+def at_minutes(at):
+    """Minutes from time zero of an "at" text ("+10-15 min" -> 10, "-60 min" -> -60), or None."""
+    m = AT_RE.fullmatch((at or "").strip())
+    if not m:
+        return None
+    return -int(m.group(2)) if m.group(1) == "-" else int(m.group(2))
+
+
+def scheduled_time(at, time_zero):
+    """The clock time of a step scheduled "at" minutes from time zero (None before time zero)."""
+    minutes = at_minutes(at)
+    if time_zero is None or minutes is None:
+        return None
+    return time_zero + datetime.timedelta(minutes=minutes)
+
+
+def elapsed_text(since, now):
+    """h:mm since a time."""
+    secs = max(0, int((now - since).total_seconds()))
+    return f"{secs // 3600}:{secs // 60 % 60:02d}"
 
 
 # ---------------------------------------------------------------- start screen input
@@ -235,15 +415,38 @@ def resolve_open(value):
     return value if os.path.dirname(value) else os.path.join(desktop(), value)
 
 
+def launch_pending(launch):
+    """The protocol's reason when this launch is declared "pending" (not known yet, e.g. a web address
+    still to come), else None. --check reports it as WARN, not TODO."""
+    return (launch or {}).get("pending")
+
+
+def launch_scripts(launch):
+    """Command arguments that name a script file (.py, .ps1, .bat, ...), as paths (relative ones in cwd)."""
+    cwd = os.path.expandvars(launch.get("cwd") or "")
+    paths = []
+    for arg in launch.get("command", [])[1:]:
+        arg = os.path.expandvars(arg)
+        if arg.lower().endswith(SCRIPT_EXT) and "{" not in arg:
+            paths.append(arg if os.path.isabs(arg) or not cwd else os.path.join(cwd, arg))
+    return paths
+
+
 def launch_problem(launch):
     """None if the launch target can be started, else a message for the RA."""
     if launch is None:
         return None
+    pending = launch_pending(launch)
+    if pending:
+        return (f"This step cannot be opened from here yet ({pending}). Open the task by hand if the researcher "
+                "has told you how, or Skip step... with a reason.")
     values = [launch.get("open", "")] + list(launch.get("command", [])) + [launch.get("cwd", "")]
     if any(PLACEHOLDER in v for v in values):
         return ("This step's launch target has not been set up on this laptop yet (protocol file says "
                 f"'{PLACEHOLDER}'). Open the task from its desktop shortcut instead, and tell the researcher.")
     if "open" in launch:
+        if is_url(launch["open"]):
+            return None   # a web address: opened in the default browser
         path = Path(resolve_open(launch["open"]))
         if not path.exists():
             return f"Cannot find {path}. Open the task from its desktop shortcut instead, and tell the researcher."
@@ -251,24 +454,34 @@ def launch_problem(launch):
         exe = os.path.expandvars(launch["command"][0])
         if not (Path(exe).is_file() if os.path.dirname(exe) else shutil.which(exe)):
             return f"Cannot find the program {exe}. Open the task from its desktop shortcut instead, and tell the researcher."
+        for script in launch_scripts(launch):
+            if not Path(script).is_file():
+                return f"Cannot find {script}. Open the task from its desktop shortcut instead, and tell the researcher."
     cwd = launch.get("cwd")
     if cwd and not Path(os.path.expandvars(cwd)).is_dir():
         return f"Cannot find the folder {cwd}. Tell the researcher."
     return None
 
 
-def start_launch(launch):
-    """Open the launch target without waiting for it. Raises OSError (message for the RA) on failure."""
+def start_launch(launch, values=None):
+    """Open the launch target without waiting for it, with {participant} etc. replaced by values (a dict
+    from token_values; None: as written). Returns the Popen of a "command" launch (None for "open").
+    Raises OSError (message for the RA) on failure."""
     problem = launch_problem(launch)
     if problem:
         raise OSError(problem)
+    if values is not None:
+        launch = filled_launch(launch, values)
     if "open" in launch:
-        os.startfile(resolve_open(launch["open"]))   # .lnk, .url, .bat, .exe: as a double-click would
-        return
+        if is_url(launch["open"]):
+            os.startfile(launch["open"].strip())   # the default browser
+        else:
+            os.startfile(resolve_open(launch["open"]))   # .lnk, .url, .bat, .exe: as a double-click would
+        return None
     cmd = [os.path.expandvars(c) for c in launch["command"]]
     cwd = os.path.expandvars(launch["cwd"]) if launch.get("cwd") else None
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)   # a console task gets its own window
-    subprocess.Popen(cmd, cwd=cwd, creationflags=flags)
+    return subprocess.Popen(cmd, cwd=cwd, creationflags=flags)
 
 
 # ---------------------------------------------------------------- device check (read-only)
@@ -361,6 +574,7 @@ class Session:
         self.devices = None
         self.events = []
         self.log_error = None
+        self.time_zero = None   # when the time-zero step (administration) was marked Done
         self.steps = [{"id": s["id"], "title": s["title"], "status": NOT_STARTED, "attempts": [], "notes": []}
                       for s in protocol["steps"]]
         self.txt_path, self.json_path = log_paths(protocol["log_dir"], who["participant"], who["session"],
@@ -368,6 +582,15 @@ class Session:
         self.event("SESSION", None, f"protocol {protocol['name']} ({Path(protocol.get('file', '?')).name}); "
                    f"RA {who['initials']}, "
                    f"participant {who['participant']}, session {who['session']}" + ("; DEMO MODE" if demo else ""))
+        cb = protocol.get("counterbalance_result")
+        if cb:
+            self.event("ORDER", None, f"counterbalanced ({cb['rule']}): {' then '.join(cb['order'])} "
+                                      f"({cb['reason']})")
+
+    @property
+    def session_id(self):
+        """The log files' name: unique per session (used by the Physio Recorder hand-off)."""
+        return self.txt_path.stem
 
     def step(self, step_id):
         return next(s for s in self.steps if s["id"] == step_id)
@@ -450,6 +673,23 @@ class Session:
         self._close_attempt(s, DONE)
         s["status"] = DONE
         self.event("DONE", step_id, f"after {len(s['attempts'])} attempt(s)")
+        spec = next((p for p in self.protocol["steps"] if p["id"] == step_id), {})
+        if spec.get("time_zero") and self.time_zero is None:
+            self.time_zero = self.now()
+            self.event("TIMEZERO", step_id, f"time zero at {self.time_zero:%H:%M:%S}: scheduled times count from here")
+
+    def exited(self, step_id, attempt, code, returns="end"):
+        """The launched program of this attempt has exited with this code."""
+        s = self.step(step_id)
+        for a in s["attempts"]:
+            if a["n"] == attempt:
+                a["exit_code"] = code
+        what = "launcher" if returns == "started" else "task program"
+        self.event("EXIT", step_id, f"attempt {attempt}: {what} exited with code {code}")
+
+    def physio(self, step_id, text):
+        """What was sent to the Physio Recorder."""
+        self.event("PHYSIO", step_id, text)
 
     def problem(self, step_id, note):
         note = " ".join(str(note).split())
@@ -498,7 +738,8 @@ class Session:
     def to_dict(self):
         p = self.protocol
         return {"protocol": p["name"], "protocol_file": Path(p.get("file", "?")).name,
-                "order_status": p.get("order_status"),
+                "order_status": p.get("order_status"), "counterbalance": p.get("counterbalance_result"),
+                "time_zero": self.time_zero.isoformat() if self.time_zero else None,
                 "demo": self.demo, **self.who, "started": self.started.isoformat(),
                 "ended": self.ended.isoformat() if self.ended else None, "end_reason": self.end_reason,
                 "devices": self.devices, "run_order": self.run_order(), "steps": self.steps, "events": self.events}
@@ -514,20 +755,33 @@ def check_cli(name):
         print(e)
         return 2
     print(f"{protocol['file']}: {protocol['name']}, {len(protocol['steps'])} steps. {protocol['order_status']}")
-    bad = 0
+    cb = protocol["counterbalance"]
+    if cb:
+        print(f"  Counterbalanced: {cb['steps'][0]} / {cb['steps'][1]}, rule {cb['rule']}")
+    bad, pending = 0, []
     for step in protocol["steps"]:
         launch = step["launch"]
         problem = launch_problem(launch)
         if launch is None:
-            target = "nothing to open"
+            target = "nothing to open" + (" (checklist)" if step["kind"] == "info" else "")
         elif "open" in launch:
-            target = resolve_open(launch["open"])
+            target = launch["open"] if is_url(launch["open"]) else resolve_open(launch["open"])
         else:
-            target = " ".join(launch["command"])
+            target = " ".join(launch["command"]) + (f"  (in {launch['cwd']})" if launch.get("cwd") else "")
+        if step["physio"]:
+            target += f"  [Physio Recorder: {step['physio']['recording']}, {step['physio']['control']}]"
+        if problem and launch_pending(launch):
+            print(f"  WARN  {step['id']}: {target}")
+            print(f"        pending in the protocol: {launch_pending(launch)}")
+            pending.append(step["id"])
+            continue
         print(f"  {'TODO' if problem else 'ok  '}  {step['id']}: {target}")
         if problem:
             print(f"        {problem}")
             bad += 1
+    if pending:
+        print(f"WARN: {len(pending)} step(s) pending in the protocol, not a failure (launch not known yet; the RA "
+              f"opens them by hand or skips them): {', '.join(pending)}")
     print("Everything is set up." if not bad else f"{bad} launch target(s) to fill in or fix.")
     return 1 if bad else 0
 
@@ -542,9 +796,15 @@ SMALL = ("Segoe UI", 10)
 SMALL_BOLD = ("Segoe UI", 10, "bold")
 GREEN, RED, GREY, AMBER = "#1a7f37", "#c62828", "#666666", "#b26a00"
 TYPE_BG = "#fff6cc"
+PASSED_BG = "#e6f4ea"   # the green "nothing to type" box
 CURRENT_BG = "#d6e4f5"
 STATUS_FG = {NOT_STARTED: "black", STARTED: AMBER, DONE: GREEN, PROBLEM: RED, SKIPPED: GREY}
-STEP_LIST_WIDTH = 230   # the step list on the left of every step screen (fits a 1366x768 laptop)
+STEP_LIST_WIDTH = 250   # the step list on the left of every step screen (fits a 1366x768 laptop)
+LEVEL_FG = {"ok": GREEN, "wait": AMBER, "bad": RED}
+TICK_MS = 1000          # the step screen's live lines (task running / ended, Physio Recorder, time zero)
+RUN_DELAY_S = 2         # physio "while_running": the recording starts this long after the launch (the app's
+#                         LSL outlet is online by then, so its markers are in the recording)
+RUN_MARGIN_S = 3        # ... and stops this long after the launched program has exited
 
 
 class App:
@@ -558,6 +818,13 @@ class App:
         self.ticks = {}            # step id -> [BooleanVar per prompt], kept when going back
         self.device_results = None
         self.scroll_canvas = None  # the step screen's scrolling area (None on other screens)
+        self.list_canvas = None    # the step list's scrolling area
+        self.link = None           # handoff.RunnerLink: values for the Physio Recorder (protocols with physio)
+        self.procs = {}            # step id -> {"proc", "attempt", "returns", "code", "started", "ended"}
+        self.open_runs = {}        # step id -> run id of a recording the runner started and stops at Done
+        self.proto_cache = {}      # protocol name -> loaded protocol (start screen preview), or None
+        self.proc_line = self.physio_line = None
+        self.tick_error = False
         root.title("Session Runner" + (" (DEMO)" if args.demo else ""))
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         w, h = min(1100, int(sw * 0.9)), int(sh * 0.85)
@@ -574,11 +841,14 @@ class App:
         self.body = ttk.Frame(root, padding=14)
         self.body.pack(fill="both", expand=True)
         self.show_start()
+        root.after(TICK_MS, self.tick)
 
     # -- helpers
     def clear(self):
         for child in self.body.winfo_children():
             child.destroy()
+        self.proc_line = self.physio_line = None
+        self.list_canvas = None
         self.update_header()
 
     def update_header(self):
@@ -588,9 +858,13 @@ class App:
             return
         w = self.session.who
         text = f"{demo}Participant  {w['participant']}     Session  {w['session']}     RA  {w['initials']}"
+        tz = self.session.time_zero
+        if tz is not None:
+            text += f"     Since administration  {elapsed_text(tz, clock())}  (at {tz:%H:%M})"
         if self.session.log_error:
             text += "\n" + self.session.log_error
-        self.header.config(text=text, fg=RED if self.session.log_error else "black")
+        if self.header.cget("text") != text:
+            self.header.config(text=text, fg=RED if self.session.log_error else "black")
 
     def label(self, parent, text, font=FONT, fg="black", wrap=None, **kw):
         lab = self.tk.Label(parent, text=text, font=font, fg=fg, anchor="w", justify="left",
@@ -612,13 +886,17 @@ class App:
         from tkinter import messagebox
         messagebox.showerror(title, message, parent=self.root)
 
+    def values(self):
+        """{participant} etc. for this session's launches."""
+        return token_values(self.session.who, self.protocol["language"])
+
     # -- screen 1: start
     def show_start(self):
         tk, ttk = self.tk, self.ttk
         self.clear()
         self.label(self.body, "New session", BIG)
-        self.label(self.body, "Fill in all three, then click Next. They are shown on every screen after this.",
-                   fg=GREY)
+        self.label(self.body, "Fill in all three, then click Next. They are shown on every screen after this, "
+                              "and passed to the tasks: you do not type them again.", fg=GREY)
         form = ttk.Frame(self.body, padding=(0, 10))
         form.pack(anchor="w")
         names = protocol_names()
@@ -638,9 +916,56 @@ class App:
                 w.focus_set()
         self.label(self.body, "Participant ID: exactly 4 digits (e.g. 0007) when the session includes RRST; "
                               "otherwise letters and digits. Session: a number (1, 2, ...).", fg=GREY)
+        self.order_choice = tk.IntVar(value=-1)
+        self.order_box = ttk.Frame(self.body)
+        self.order_box.pack(fill="x", anchor="w")
         self.start_msg = self.label(self.body, "", fg=RED)
         ttk.Button(self.body, text="Next  >", command=self.start_next).pack(anchor="w", pady=10)
         self.root.bind("<Return>", lambda e: self.start_next())
+        self.protocol_var.trace_add("write", lambda *_: self.order_choice.set(-1))
+        for var in [self.protocol_var] + self.vars[1:]:
+            var.trace_add("write", lambda *_: self.update_order_preview())
+        self.update_order_preview()
+
+    def cached_protocol(self, name):
+        if name not in self.proto_cache:
+            try:
+                self.proto_cache[name] = load_protocol(name, demo=self.args.demo)
+            except ProtocolError:
+                self.proto_cache[name] = None
+        return self.proto_cache[name]
+
+    def update_order_preview(self):
+        """The counterbalanced order, on the start screen, as soon as it is known."""
+        tk = self.tk
+        if not self.order_box.winfo_exists():
+            return
+        for child in self.order_box.winfo_children():
+            child.destroy()
+        protocol = self.cached_protocol(self.protocol_var.get()) if self.protocol_var.get() else None
+        if not protocol or not protocol["counterbalance"]:
+            return
+        cb = protocol["counterbalance"]
+        first, second = cb["steps"], cb["steps"][::-1]
+        if cb["rule"] == "ask":
+            self.label(self.order_box, "Order of the two tasks today (pick one):", BOLD)
+            for i, order in enumerate((first, second)):
+                tk.Radiobutton(self.order_box, text=order_text(protocol, order), variable=self.order_choice,
+                               value=i, font=FONT, anchor="w").pack(fill="x", anchor="w")
+            return
+        field = "participant" if cb["rule"] == "participant_parity" else "session"
+        who, problems = validate_start("XX", self.vars[1].get(), self.vars[2].get(),
+                                       digits_only=protocol["participant_digits_only"])
+        if not any(p.lower().startswith(field) for p in problems):
+            try:
+                order, reason = counterbalance_order(cb, who)
+                self.label(self.order_box, f"Order today: {order_text(protocol, order)}  ({reason})", BOLD,
+                           fg="#1a5fb4")
+                return
+            except ValueError:
+                pass
+        self.label(self.order_box, f"Order of the two tasks: set by the {field} number. Odd: "
+                                   f"{order_text(protocol, first)}. Even: {order_text(protocol, second)}.", fg=GREY)
 
     def start_next(self):
         from tkinter import messagebox
@@ -657,13 +982,27 @@ class App:
         if problems:
             self.start_msg.config(text="\n".join(problems))
             return
+        order_line = ""
+        if protocol["counterbalance"]:
+            try:
+                order, reason = counterbalance_order(protocol["counterbalance"], who, self.order_choice.get())
+            except ValueError as e:
+                self.start_msg.config(text=str(e))
+                return
+            protocol = apply_counterbalance(protocol, order, reason)
+            order_line = f"\nOrder: {order_text(protocol, order)} ({reason})"
         if not messagebox.askyesno("Check", f"Protocol: {protocol['name']}\nRA: {who['initials']}\n"
-                                   f"Participant: {who['participant']}\nSession: {who['session']}\n\nIs this correct?",
-                                   parent=self.root):
+                                   f"Participant: {who['participant']}\nSession: {who['session']}{order_line}\n\n"
+                                   "Is this correct?", parent=self.root):
             return
         self.root.unbind("<Return>")
         self.protocol = protocol
         self.session = Session(protocol, who, demo=self.args.demo)
+        if not self.args.demo and any(s["physio"] for s in protocol["steps"]):
+            self.link = handoff.RunnerLink(self.session.session_id, who["participant"], who["session"])
+            self.link.values()
+            self.session.physio(None, f"participant {who['participant']} and session {who['session']} sent to the "
+                                      "Physio Recorder" + (f" (FAILED: {self.link.error})" if self.link.error else ""))
         self.show_devices()
 
     # -- screen 2: devices
@@ -721,7 +1060,7 @@ class App:
             child.destroy()
         self.device_results = box["r"]
         for r, (name, (ok, detail)) in enumerate(self.device_results.items()):
-            tk.Label(self.dev_frame, text="\u25cf", font=("Segoe UI", 26), fg=GREEN if ok else RED).grid(
+            tk.Label(self.dev_frame, text="●", font=("Segoe UI", 26), fg=GREEN if ok else RED).grid(
                 row=r, column=0, padx=(0, 10))
             tk.Label(self.dev_frame, text=DEVICES[name][0], font=BOLD).grid(row=r, column=1, sticky="w")
             tk.Label(self.dev_frame, text=detail, font=FONT, fg="black" if ok else RED, wraplength=600,
@@ -746,6 +1085,7 @@ class App:
         tk, ttk = self.tk, self.ttk
         self.index = index
         step = self.protocol["steps"][index]
+        info = step["kind"] == "info"
         self.clear()
         # buttons first, at the bottom, so a small screen never hides them
         buttons = ttk.Frame(self.body, padding=(0, 8))
@@ -758,14 +1098,19 @@ class App:
         main = self.scroll_area(self.body)
         title_row = ttk.Frame(main)   # "Step 2 of 4" beside the title: one line less on a 768-pixel screen
         title_row.pack(fill="x", pady=(0, 2))
-        tk.Label(title_row, text=f"Step {index + 1} of {len(self.protocol['steps'])}", font=FONT, fg=GREY).pack(
-            side="right", anchor="n", padx=(12, 0))
-        tk.Label(title_row, text=step["title"], font=BIG, anchor="w", justify="left", wraplength=wrap - 120).pack(
+        where = f"Step {index + 1} of {len(self.protocol['steps'])}"
+        if step["at"]:
+            when = scheduled_time(step["at"], self.session.time_zero)
+            where += f"\nScheduled {step['at']}" + (f" (about {when:%H:%M})" if when else "")
+        tk.Label(title_row, text=where, font=FONT, fg=GREY, justify="right").pack(side="right", anchor="n",
+                                                                                padx=(12, 0))
+        tk.Label(title_row, text=step["title"], font=BIG, anchor="w", justify="left", wraplength=wrap - 200).pack(
             side="left", fill="x")
         self.label(main, step["instructions"], wrap=wrap)
         ticks = self.ticks.setdefault(step["id"], [tk.BooleanVar() for _ in step["prompts"]])
         if step["prompts"]:
-            self.label(main, "Tick each one before you press Start:", BOLD).pack_configure(pady=(8, 2))
+            self.label(main, "Tick each one, then press Done:" if info else "Tick each one before you press Start:",
+                       BOLD).pack_configure(pady=(8, 2))
             for text, var in zip(step["prompts"], ticks):
                 tk.Checkbutton(main, text=text, variable=var, font=FONT, anchor="w", justify="left", bd=0, pady=1,
                                wraplength=wrap - 30, command=self.update_step_buttons).pack(fill="x", anchor="w")
@@ -777,17 +1122,28 @@ class App:
             for r, (what, value) in enumerate(step["type_into_task"], 1):
                 tk.Label(box, text=what, font=FONT, bg=TYPE_BG, bd=0, pady=0).grid(row=r, column=0, sticky="w",
                                                                                    padx=(0, 16))
-                tk.Label(box, text=fill(value, self.session.who), font=HUGE, bg=TYPE_BG, bd=0, pady=0).grid(
+                tk.Label(box, text=fill(value, self.values()), font=HUGE, bg=TYPE_BG, bd=0, pady=0).grid(
                     row=r, column=1, sticky="w")
+        passed = self.passed_lines(step)
+        if passed:
+            box = tk.Frame(main, bg=PASSED_BG, padx=12, pady=6, highlightthickness=1, highlightbackground=GREEN)
+            box.pack(fill="x", pady=(10, 4))
+            for text, font in passed:
+                tk.Label(box, text=text, font=font, bg=PASSED_BG, anchor="w", justify="left",
+                         wraplength=wrap - 40).pack(fill="x", anchor="w")
         problem = launch_problem(step["launch"])
         if problem:
-            self.label(main, problem, BOLD, fg=RED, wrap=wrap)
+            self.label(main, problem, BOLD, fg=AMBER if launch_pending(step["launch"]) else RED, wrap=wrap)
+        if step["physio"]:
+            self.physio_line = self.label(main, "", BOLD, wrap=wrap)
+        self.proc_line = self.label(main, "", BOLD, wrap=wrap)
         self.step_status = self.label(main, "", BOLD, wrap=wrap)
         self.step_status.pack_configure(pady=(6, 0))
         self.btn_back = ttk.Button(buttons, text="<  Back", command=self.step_back)
         self.btn_back.pack(side="left", padx=(0, 16))
         self.btn_start = ttk.Button(buttons, text="Start", command=self.step_start)
-        self.btn_start.pack(side="left", padx=(0, 8))
+        if not info:   # a checklist step has nothing to start: tick, then Done
+            self.btn_start.pack(side="left", padx=(0, 8))
         self.btn_done = ttk.Button(buttons, text="Done", command=self.step_done)
         self.btn_done.pack(side="left", padx=(0, 8))
         self.btn_problem = ttk.Button(buttons, text="Problem...", command=self.step_problem)
@@ -796,36 +1152,143 @@ class App:
         self.btn_next.pack(side="right")
         self.btn_skip = ttk.Button(buttons, text="Skip step...", command=self.step_skip)
         self.btn_skip.pack(side="right", padx=(0, 8))
+        if self.link and step["physio"] and self.session.step(step["id"])["status"] not in FINISHED:
+            # the recorder switches to this step's recording while the RA does the tick boxes (Check
+            # signals with the right recording, e.g. the flow sensor for RRST); only when it changed
+            self.link.values(step["id"], step["title"], step["physio"]["recording"])
         self.update_step_buttons()
+
+    def passed_lines(self, step):
+        """The green box: what this step hands over by itself, so the RA types nothing."""
+        lines = []
+        w = self.session.who
+        if passes_values(step) and not step["type_into_task"]:
+            lines.append(("Nothing to type: the task gets participant "
+                          f"{w['participant']} and session {w['session']} from here.", BOLD))
+        physio = step["physio"]
+        if physio:
+            how = {"task": "Recording starts and stops by itself with the task.",
+                   "start": "Start here starts the recording (after 1 Check signals in the Physio Recorder); it "
+                            "stops by itself when its time is up.",
+                   "start_stop": "Start here starts the recording (after 1 Check signals in the Physio Recorder); "
+                                 "Done here stops it.",
+                   "while_running": "Start here opens the task, and the recording starts a few seconds later "
+                                    "(after 1 Check signals in the Physio Recorder); it stops by itself a few seconds "
+                                    "after the task closes."}[physio["control"]]
+            lines.append((f"Physio Recorder: participant, session and the recording {physio['recording']} are "
+                          f"filled in from here. {how}", FONT))
+        return lines
 
     def update_step_buttons(self):
         step = self.protocol["steps"][self.index]
+        info = step["kind"] == "info"
         state = self.session.step(step["id"])
         ticked = all(v.get() for v in self.ticks[step["id"]])
         attempts = state["attempts"]
         self.btn_start.config(text="Start again (repeat)" if attempts else "Start",
                               state="normal" if ticked else "disabled")
-        self.btn_done.config(state="normal" if attempts and state["status"] != DONE else "disabled")
-        self.btn_problem.config(state="normal" if attempts else "disabled")
+        if info:
+            self.btn_done.config(state="normal" if ticked and state["status"] != DONE else "disabled")
+            self.btn_problem.config(state="normal")
+        else:
+            self.btn_done.config(state="normal" if attempts and state["status"] != DONE else "disabled")
+            self.btn_problem.config(state="normal" if attempts else "disabled")
         self.btn_next.config(state="normal" if state["status"] in (DONE, PROBLEM, SKIPPED) else "disabled")
         self.btn_back.config(state="normal" if self.index > 0 else "disabled")
         last = attempts[-1] if attempts else None
         status = state["status"]
-        if status == NOT_STARTED:
+        if status == NOT_STARTED and info:
+            text, fg = ("Tick every box, then press Done." if not ticked else "Ready: press Done."), GREY
+        elif status == NOT_STARTED:
             text, fg = ("Tick every box, then press Start." if not ticked else "Ready: press Start."), GREY
         elif status == STARTED:
             text, fg = (f"Started at {last['started'][11:16]} (attempt {last['n']}). Press Done when it has "
                         "finished, or Problem if something went wrong."), AMBER
         elif status == DONE:
             text, fg = f"Done at {last['ended'][11:16] if last and last['ended'] else '?'}. Press Next step.", GREEN
+            if step["time_zero"] and self.session.time_zero:
+                text += (f"\nTime zero: {self.session.time_zero:%H:%M}. The step list now shows the time of each "
+                         "step.")
         elif status == PROBLEM:
-            text, fg = (f"Problem noted: {state['notes'][-1]}\nStart again (repeat) once it is fixed, or Next step "
-                        "to go on."), RED
+            text, fg = (f"Problem noted: {state['notes'][-1]}\n"
+                        + ("Press Done once it is sorted, or Next step to go on." if info else
+                           "Start again (repeat) once it is fixed, or Next step to go on.")), RED
         else:
             text, fg = f"Skipped: {state['notes'][-1][len('skipped: '):]}. Press Next step.", GREY
         self.step_status.config(text=text, fg=fg)
+        self.update_live_lines()
         self.refresh_step_list()
         self.update_header()
+
+    # -- live lines (every TICK_MS): the launched program, the Physio Recorder, time zero
+    def tick(self):
+        try:
+            self.poll_procs()
+            self.update_live_lines()
+            if self.session is not None:
+                self.update_header()
+        except Exception:  # noqa: BLE001  (never a crash from the background tick)
+            if not self.tick_error:
+                write_error(traceback.format_exc(), self.protocol["log_dir"] if self.protocol else None)
+            self.tick_error = True
+        self.root.after(TICK_MS, self.tick)
+
+    def poll_procs(self):
+        """A launched program that has exited: log its exit code; a non-zero one is shown at once. Physio
+        "while_running": start the recording RUN_DELAY_S after the launch (never if the program has exited
+        by then), stop it RUN_MARGIN_S after the exit."""
+        from tkinter import messagebox
+        failed = []
+        for sid, p in list(self.procs.items()):
+            run = p.get("run")
+            if p["code"] is None:
+                code = p["proc"].poll()
+                if code is not None:
+                    p["code"], p["ended"] = code, clock()
+                    if run:
+                        run["stop_at"] = p["ended"] + datetime.timedelta(seconds=RUN_MARGIN_S)
+                        if run["state"] == "waiting":   # exited before the recording started (refused): none
+                            run["state"] = "dropped"
+                    self.session.exited(sid, p["attempt"], code, p["returns"])
+                    if code != 0:
+                        failed.append((sid, p))
+            now = clock()
+            if run and run["state"] == "waiting" and now >= run["at"]:
+                self.start_physio_run(sid, run["id"])
+                run["state"] = "started"
+            if run and run["state"] == "started" and p["code"] is not None and now >= run["stop_at"]:
+                self.stop_open_runs(sid)
+                run["state"] = "stopped"
+        if failed:
+            self.update_live_lines()
+        for sid, p in failed:
+            self.root.bell()
+            title = next(s["title"] for s in self.protocol["steps"] if s["id"] == sid)
+            messagebox.showerror(f"{title}: did not start or ended with an error",
+                                 proc_text(p)[0] + "\n\nPress Problem... on that step to note what happened.",
+                                 parent=self.root)
+
+    def update_live_lines(self):
+        if self.session is None or self.proc_line is None or not self.proc_line.winfo_exists():
+            return
+        step = self.protocol["steps"][self.index]
+        attempts = self.session.step(step["id"])["attempts"]
+        p = self.procs.get(step["id"])
+        text, fg = proc_text(p) if p and attempts and attempts[-1]["n"] == p["attempt"] else ("", "black")
+        if self.proc_line.cget("text") != text:
+            self.proc_line.config(text=text, fg=fg)
+        if self.physio_line is not None and self.physio_line.winfo_exists():
+            if self.args.demo:
+                text, level = "DEMO MODE: nothing is sent to the Physio Recorder.", "wait"
+            elif self.link is None:
+                text, level = "", "ok"
+            else:
+                status, fresh = handoff.recorder_status()
+                text, level = handoff.describe_status(status, fresh, self.session.session_id, self.link.data["seq"])
+                if self.link.error:
+                    text, level = f"Values NOT sent to the Physio Recorder: {self.link.error}", "bad"
+            if self.physio_line.cget("text") != text:
+                self.physio_line.config(text=text, fg=LEVEL_FG[level])
 
     def scroll_area(self, parent):
         """A frame that gets a scroll bar only when its content is taller than the window (a step with many
@@ -856,31 +1319,79 @@ class App:
         return inner
 
     def on_wheel(self, event):
+        lc = self.list_canvas
+        if lc is not None and lc.winfo_exists():
+            under = self.root.winfo_containing(event.x_root, event.y_root)
+            if under is not None and str(under).startswith(str(lc)):
+                if self.list_bar.winfo_ismapped():
+                    lc.yview_scroll(-1 if event.delta > 0 else 1, "units")
+                return
         canvas = self.scroll_canvas
         if canvas is not None and canvas.winfo_exists() and self.scroll_bar.winfo_ismapped():
             canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
     def show_step_list(self):
         """Every step with its status, on the left; clicking one opens it (any order). The current one is
-        highlighted. The protocol's order is the default; this is for doing the steps in another order."""
-        tk = self.tk
+        highlighted. The protocol's order is the default; this is for doing the steps in another order.
+        A long protocol scrolls (mouse wheel over the list); the current step is scrolled into view."""
+        tk, ttk = self.tk, self.ttk
         panel = tk.Frame(self.body, width=STEP_LIST_WIDTH)
         panel.pack(side="left", fill="y", padx=(0, 20))
         panel.pack_propagate(False)
         tk.Label(panel, text="All steps (click one to open it)", font=SMALL, fg=GREY, anchor="w").pack(fill="x")
+        canvas = tk.Canvas(panel, highlightthickness=0, bd=0, yscrollincrement=20)
+        bar = ttk.Scrollbar(panel, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=bar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        inner = tk.Frame(canvas)
+        item = canvas.create_window(0, 0, window=inner, anchor="nw")
+
+        def layout(_event=None):
+            canvas.itemconfigure(item, width=canvas.winfo_width())
+            canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), inner.winfo_reqheight()))
+            if inner.winfo_reqheight() > canvas.winfo_height() + 2:
+                if not bar.winfo_ismapped():
+                    bar.pack(side="right", fill="y", before=canvas)
+            elif bar.winfo_ismapped():
+                bar.pack_forget()
+                canvas.yview_moveto(0)
+
+        inner.bind("<Configure>", layout)
+        canvas.bind("<Configure>", layout)
+        self.list_canvas, self.list_bar, self.list_inner = canvas, bar, inner
         self.step_buttons = []
         for i in range(len(self.protocol["steps"])):
-            b = tk.Button(panel, anchor="w", justify="left", wraplength=STEP_LIST_WIDTH - 20, padx=8, pady=3,
+            b = tk.Button(inner, anchor="w", justify="left", wraplength=STEP_LIST_WIDTH - 40, padx=8, pady=2,
                           cursor="hand2", command=lambda i=i: self.step_goto(i))
-            b.pack(fill="x", pady=2)
+            b.pack(fill="x", pady=1)
             self.step_buttons.append(b)
         self.refresh_step_list()
+        self.root.after(80, self.scroll_list_to_current)
+
+    def scroll_list_to_current(self):
+        canvas = self.list_canvas
+        if canvas is None or not canvas.winfo_exists() or not self.step_buttons:
+            return
+        total = max(1, self.list_inner.winfo_reqheight())
+        b = self.step_buttons[self.index]
+        top, bottom = canvas.yview()
+        y0, y1 = b.winfo_y() / total, (b.winfo_y() + b.winfo_height()) / total
+        if y0 < top or y1 > bottom:
+            canvas.yview_moveto(max(0.0, y0 - (bottom - top) / 3))
 
     def refresh_step_list(self):
+        tz = self.session.time_zero
         for i, (b, step) in enumerate(zip(self.step_buttons, self.protocol["steps"])):
             status = self.session.step(step["id"])["status"]
             current = i == self.index
-            b.config(text=f"{i + 1}. {step['title']}\n     {status}", fg=STATUS_FG[status],
+            title = step["title"]
+            if step["kind"] == "info":
+                title = ("[x] " if status == DONE else "[  ] ") + title
+            second = status
+            if step["at"]:
+                when = scheduled_time(step["at"], tz)
+                second = f"{step['at']}" + (f" ({when:%H:%M})" if when else "") + f"  -  {status}"
+            b.config(text=f"{i + 1}. {title}\n     {second}", fg=STATUS_FG[status],
                      font=SMALL_BOLD if current else SMALL, relief="sunken" if current else "raised",
                      bg=CURRENT_BG if current else "#f4f4f4", activeforeground=STATUS_FG[status])
 
@@ -891,20 +1402,44 @@ class App:
         self.session.goto(steps[self.index]["id"], steps[index]["id"])
         self.show_step(index)
 
+    def start_physio_run(self, sid, run_id):
+        step = next(s for s in self.protocol["steps"] if s["id"] == sid)
+        physio = step["physio"]
+        self.link.start_run(run_id, sid, step["title"], physio["recording"])
+        if physio["control"] != "start":   # the runner stops it (Done, or the program's exit)
+            self.open_runs[sid] = run_id
+        self.session.physio(sid, f"asked the Physio Recorder to start {physio['recording']} (run {run_id})")
+
+    def stop_open_runs(self, step_id=None):
+        """Recordings the runner started and stops (web tasks): stop this step's (or every) open one."""
+        for sid, run_id in list(self.open_runs.items()):
+            if step_id is None or sid == step_id:
+                self.link.stop_run(run_id)
+                self.session.physio(sid, f"asked the Physio Recorder to stop the recording {run_id}")
+                del self.open_runs[sid]
+
     def step_start(self):
         from tkinter import messagebox
         step = self.protocol["steps"][self.index]
-        state = self.session.step(step["id"])
+        sid = step["id"]
+        state = self.session.step(sid)
         if state["attempts"] and not messagebox.askyesno(
                 "Start again?", f"{step['title']} was already started at {state['attempts'][-1]['started'][11:16]}.\n\n"
                 "Start it again? Only if the task has closed or failed. It is logged as a repeat.", parent=self.root):
             return
-        by_hand = False
+        physio = step["physio"]
+        if self.link and physio:
+            self.stop_open_runs()   # a web task's recording still running would block this step's recording
+            if physio["control"] == "task":   # before the task opens, so the recorder is ready for its markers
+                self.link.values(sid, step["title"], physio["recording"], force=True)
+                self.session.physio(sid, f"sent participant {self.session.who['participant']}, session "
+                                         f"{self.session.who['session']}, recording {physio['recording']}")
+        by_hand, proc = False, None
         if step["launch"] is not None:
             try:
-                start_launch(step["launch"])
+                proc = start_launch(step["launch"], self.values())
             except OSError as e:
-                self.session.launch_failed(step["id"], str(e))
+                self.session.launch_failed(sid, str(e))
                 if not messagebox.askyesno("Could not start the task", f"{e}\n\nOpen the task from its desktop "
                                            "shortcut now. Click Yes once it is open: this step goes on (logged as "
                                            "opened by hand). No: stay on this screen.", icon="warning",
@@ -912,23 +1447,46 @@ class App:
                     self.update_step_buttons()
                     return
                 by_hand = True
-        self.session.start(step["id"], by_hand=by_hand)
+        n = self.session.start(sid, by_hand=by_hand)
+        now = clock()
+        if proc is not None:
+            self.procs[sid] = {"proc": proc, "attempt": n, "returns": step["launch"].get("returns", "end"),
+                               "code": None, "started": now, "ended": None}
+        if self.link and physio and physio["control"] != "task":
+            run_id = f"{sid}-{n}"
+            if physio["control"] == "while_running" and proc is not None:
+                # started by poll_procs once the program's LSL outlet is up; stopped after it exits
+                self.procs[sid]["run"] = {"id": run_id, "state": "waiting",
+                                          "at": now + datetime.timedelta(seconds=RUN_DELAY_S), "stop_at": None}
+            else:   # "start", "start_stop"; "while_running" opened by hand: Done stops it
+                self.start_physio_run(sid, run_id)
         self.update_step_buttons()
 
     def step_done(self):
-        self.session.done(self.protocol["steps"][self.index]["id"])
+        step = self.protocol["steps"][self.index]
+        if step["kind"] == "info" and not self.session.step(step["id"])["attempts"]:
+            self.session.start(step["id"])   # a checklist step: one click, logged as START + DONE
+        self.session.done(step["id"])
+        if self.link:
+            self.stop_open_runs(step["id"])
         self.step_next()
 
     def step_problem(self):
         note = self.ask_line("Problem", "What went wrong? (one line, goes into the session log)")
         if note:
-            self.session.problem(self.protocol["steps"][self.index]["id"], note)
+            sid = self.protocol["steps"][self.index]["id"]
+            self.session.problem(sid, note)
+            if self.link:
+                self.stop_open_runs(sid)
             self.update_step_buttons()
 
     def step_skip(self):
         reason = self.ask_line("Skip step", "Why skip this step? (one line, goes into the session log)")
         if reason:
-            self.session.skip(self.protocol["steps"][self.index]["id"], reason)
+            sid = self.protocol["steps"][self.index]["id"]
+            self.session.skip(sid, reason)
+            if self.link:
+                self.stop_open_runs(sid)
             self.step_next()
 
     def step_back(self):
@@ -945,22 +1503,39 @@ class App:
     def show_end(self):
         ttk = self.ttk
         self.session.finish(self.session.completion())
+        if self.link:
+            self.link.end()
         self.clear()
+        buttons = ttk.Frame(self.body, padding=(0, 10))   # first, at the bottom: never hidden by a long table
+        buttons.pack(side="bottom", fill="x")
+        ttk.Button(buttons, text="<  Back to the last step", command=self.end_back).pack(side="left", padx=(0, 10))
+        ttk.Button(buttons, text="Close", command=self.root.destroy).pack(side="left")
         self.label(self.body, "Session finished", BIG)
         d = self.session.devices or {}
         dev = "all green" if d.get("all_ok") else f"continued without all green: {d.get('skip_reason')}"
         self.label(self.body, f"Started {self.session.started:%H:%M}, finished {self.session.ended:%H:%M}. "
-                              f"Device check: {dev}.")
+                              f"Device check: {dev}."
+                   + (f" Time zero (administration): {self.session.time_zero:%H:%M}." if self.session.time_zero
+                      else ""))
+        cb = self.protocol.get("counterbalance_result")
+        if cb:
+            self.label(self.body, f"Counterbalanced order: {order_text(self.protocol, cb['order'])} ({cb['reason']})")
         ttk.Style().configure("Treeview", font=FONT, rowheight=30)
         ttk.Style().configure("Treeview.Heading", font=BOLD)
         cols = ("Step", "Status", "Attempts", "Started", "Ended", "Notes")
-        table = ttk.Treeview(self.body, columns=cols, show="headings", height=len(self.session.steps))
+        frame = ttk.Frame(self.body)
+        frame.pack(fill="x", pady=10)
+        table = ttk.Treeview(frame, columns=cols, show="headings", height=min(len(self.session.steps), 9))
         for c, w in zip(cols, (260, 90, 80, 70, 70, 400)):
             table.heading(c, text=c)
             table.column(c, width=w, anchor="w")
         for row in self.session.summary():
             table.insert("", "end", values=row)
-        table.pack(fill="x", pady=10)
+        if len(self.session.steps) > 9:
+            bar = ttk.Scrollbar(frame, orient="vertical", command=table.yview)
+            table.configure(yscrollcommand=bar.set)
+            bar.pack(side="right", fill="y")
+        table.pack(side="left", fill="x", expand=True)
         titles = {s["id"]: s["title"] for s in self.protocol["steps"]}
         order = self.session.run_order()
         if order:
@@ -970,13 +1545,11 @@ class App:
             self.label(self.body, "Some steps were not done: tell the researcher (the log has the details).", BOLD,
                        fg=RED)
         self.label(self.body, f"Session log: {self.session.txt_path}", fg=GREY)
-        buttons = ttk.Frame(self.body, padding=(0, 10))
-        buttons.pack(fill="x")
-        ttk.Button(buttons, text="<  Back to the last step", command=self.end_back).pack(side="left", padx=(0, 10))
-        ttk.Button(buttons, text="Close", command=self.root.destroy).pack(side="left")
 
     def end_back(self):
         self.session.reopen()
+        if self.link:
+            self.link.end(False)
         self.show_step(self.index)
 
     # -- closing and errors
@@ -988,6 +1561,8 @@ class App:
                 return
             step = self.protocol["steps"][self.index]["id"]
             self.session.finish(f"closed by the RA before the end (at step {step})")
+        if self.link:
+            self.link.end()
         self.root.destroy()
 
     def tk_error(self, exc, value, tb):
@@ -998,6 +1573,27 @@ class App:
             self.session.event("ERROR", None, f"{exc.__name__}: {value} (details: {where})")
         self.error("Something went wrong", f"The Session Runner hit an unexpected error: {value}\n\n"
                    f"The session log is kept. Details for the researcher: {where}")
+
+
+def proc_text(p):
+    """(text, colour) for a launched program: running, ended, or failed (exit code). returns "started": a
+    launcher that closes once it has started the task (its exit does not mean the task has finished)."""
+    started = p["started"].strftime("%H:%M")
+    launcher = p["returns"] == "started"
+    if p["code"] is None:
+        return ((f"Launcher running (opened at {started}): the task is being started ..." if launcher else
+                 f"Task running (opened at {started})."), AMBER)
+    ended = p["ended"].strftime("%H:%M")
+    if p["code"] == 0:
+        return ((f"The launcher started the task at {ended} (exit code 0). The task runs in its own window: press "
+                 "Done when it has finished." if launcher else
+                 f"Task program closed at {ended} (exit code 0). Press Done if the task finished; Problem... if "
+                 "it did not."), GREEN)
+    return ((f"The launcher REFUSED to start the task (exit code {p['code']}, at {ended}). Read its message (wrong "
+             "values? device not plugged in?), press Problem... to note it, fix it, then Start again (repeat)."
+             if launcher else
+             f"The task did not start or ended with an ERROR (exit code {p['code']}, at {ended}). Read its message, "
+             "press Problem... to note what happened, and Start again (repeat) once it is fixed."), RED)
 
 
 def write_error(text, log_dir=None):
