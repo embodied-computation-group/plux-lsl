@@ -843,7 +843,8 @@ class App:
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.bind_all("<MouseWheel>", self.on_wheel)
         ttk.Style().configure("TButton", font=FONT, padding=8)
-        self.header = tk.Label(root, font=BIG, anchor="w", justify="left", padx=12, pady=6, bg="#e8eef7")
+        self.header = tk.Label(root, font=BIG, anchor="w", justify="left", padx=12, pady=6, bg="#e8eef7",
+                               wraplength=w - 30)   # the time since administration wraps, never cut off
         self.header.pack(fill="x")
         self.body = ttk.Frame(root, padding=14)
         self.body.pack(fill="both", expand=True)
