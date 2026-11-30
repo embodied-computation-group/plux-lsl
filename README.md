@@ -16,7 +16,7 @@ protocol each task gets them from the Session Runner (no ID dialog to fill in), 
 Physio Recorder (participant, session and the recording type for each step). The Session Runner does
 not record anything itself: keep the Physio Recorder open beside it. Tasks with their own triggers (HRD,
 RRST, effort task) start and stop the recording by themselves, as in the checklists below; for the steps
-without triggers (rest, rest + body ratings, PVT) the Session Runner starts (and, for PVT, stops) it. The checklists below
+without triggers of their own for the recorder (rest, rest + body ratings, PVT) the Session Runner starts it (and, for rest + body ratings and the PVT, stops it a few seconds after the program closes). The checklists below
 have the details for each task.
 
 Open **Session Runner** (desktop shortcut, or `windows\session_runner.bat`).
@@ -73,7 +73,7 @@ or *after effort*) is in the blue box on the right. The **blue button** is alway
    - Under physio steps, the Physio Recorder's own line (what it is doing, or what it needs from you).
    - *Could not start the task* (or a red line on the screen saying the launch target is not set up):
      open the task from its desktop shortcut, then click **Yes**; the log notes it was opened by hand.
-     Tell the researcher. A PVT step whose web address is not known yet says so in amber: open it by
+     Tell the researcher. A step whose launch is not known yet (`pending`) says so in amber: open it by
      hand if the researcher has told you how, otherwise **Skip...**.
 5. When the task has finished and the Physio Recorder shows PASS, click **Done**: the next step that is
    not finished yet opens (finished ones are passed over), or the end screen once every step is
@@ -228,9 +228,9 @@ Session Runner* below). `"recording"` is one of the Physio Recorder's recording 
   effort task).
 - `start`: Start here starts a fixed-length recording (Rest - baseline / Rest - peak); it stops when its
   time is up.
-- `start_stop`: Start here starts a recording with no fixed length (PVT 1/2/3 (web)); Done, Problem or
+- `start_stop`: Start here starts a recording with no fixed length (a web task); Done, Problem or
   Skip here stops it.
-- `while_running`: for a `"command"` launch (Rest + VAS): the recording starts just after the program
+- `while_running`: for a `"command"` launch (Rest + VAS, PVT 1/2/3): the recording starts just after the program
   has opened and stops 3 s after it has closed (Done also stops it). With `"wait_for_stream": "VAS"` it
   starts as soon as that LSL stream is online, so the program's markers are in the recording (at most
   10 s; then it starts anyway and the log says `WARNING: the VAS stream was not online`).
@@ -289,9 +289,9 @@ step's recording type, recordings to start and stop); the Physio Recorder reads 
 same user; no network. Code: `handoff.py`.
 
 New recording types: **Rest + VAS** (the rest + body ratings step: no fixed length, records while the
-ratings app runs, with its `VAS` markers) and **PVT 1 (web)**, **PVT 2 (web)**, **PVT 3 (web)** (no task
-triggers, no fixation screen: the PVT runs in the browser; Stop recording, or Done in the Session Runner,
-ends it). The 15-minute rest types are unchanged.
+ratings app runs, with its `VAS` markers) and **PVT 1**, **PVT 2**, **PVT 3** (the 3-minute PVT,
+`C:\cannabodies\pvt\pvt.py` run with the HRD environment's Python: no fixation screen; records while the PVT
+runs, with its `PVT` markers; its files go to `data\sub-P\ses-S\` next to the recordings). The 15-minute rest types are unchanged.
 
 ---
 

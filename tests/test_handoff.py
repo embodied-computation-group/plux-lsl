@@ -120,7 +120,7 @@ def test_a_run_starts_once_when_checking(tmp_path):
 def test_a_run_waits_for_a_recording_in_progress_then_starts(tmp_path):
     clock = Clock(T0 + datetime.timedelta(seconds=30))
     link, rec = runner(tmp_path, clock), RecorderLink(T0)
-    link.start_run("pvt1-1", "pvt1", "PVT (1)", "PVT 1 (web)")
+    link.start_run("pvt1-1", "pvt1", "PVT (1)", "PVT 1")
     data = handoff.read_json(link.path)
     d = rec.decide(data, clock.add(1), "recording")
     assert d.start is None and d.fill is None and "waiting for the current recording" in d.note
@@ -152,7 +152,7 @@ def test_a_run_asked_for_before_the_recorder_was_opened_never_starts(tmp_path):
 def test_stop_only_the_runner_started_recording_and_only_while_recording(tmp_path):
     clock = Clock(T0 + datetime.timedelta(seconds=30))
     link, rec = runner(tmp_path, clock), RecorderLink(T0)
-    link.start_run("pvt1-1", "pvt1", "PVT (1)", "PVT 1 (web)")
+    link.start_run("pvt1-1", "pvt1", "PVT (1)", "PVT 1")
     assert rec.decide(handoff.read_json(link.path), clock.add(1), "checking").start
     link.stop_run("pvt1-1")
     link.values("effort", "Effort", "Effort task (dynamometer)")   # a later write keeps the stop
@@ -166,7 +166,7 @@ def test_stop_only_the_runner_started_recording_and_only_while_recording(tmp_pat
 def test_a_run_stopped_before_it_started_never_starts(tmp_path):
     clock = Clock(T0 + datetime.timedelta(seconds=30))
     link, rec = runner(tmp_path, clock), RecorderLink(T0)
-    link.start_run("pvt1-1", "pvt1", "PVT (1)", "PVT 1 (web)")
+    link.start_run("pvt1-1", "pvt1", "PVT (1)", "PVT 1")
     link.stop_run("pvt1-1")
     assert rec.decide(handoff.read_json(link.path), clock.add(1), "checking").start is None
 

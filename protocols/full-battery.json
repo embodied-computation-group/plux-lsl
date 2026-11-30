@@ -1,5 +1,5 @@
 {
-  "_note": "One visit (all three visits identical). Times are minutes from administration (the time-zero step); the two interoception tasks and PVT 2 follow the effort task (clock times to come). HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. Each place in the list keeps its \"at\" when the two swap. PVT launches are pending until the web address is known. The questionnaires at each time point are one Qualtrics battery, so they are one tick; each blood tube keeps its own tick. Instructions: at most two short lines (200 characters); longer explanations go into \"more\". Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check full-battery",
+  "_note": "One visit (all three visits identical). Times are minutes from administration (the time-zero step); the two interoception tasks and PVT 2 follow the effort task (clock times to come). HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. Each place in the list keeps its \"at\" when the two swap. The PVT is the 3-minute version (C:\\cannabodies\\pvt, run with the HRD environment's Python); its files go into the Physio Recorder's data folder. The questionnaires at each time point are one Qualtrics battery, so they are one tick; each blood tube keeps its own tick. Instructions: at most two short lines (200 characters); longer explanations go into \"more\". Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check full-battery",
   "name": "Full battery",
   "order_status": "Counterbalance rule PROVISIONAL (participant_parity) - confirm with Micah",
   "log_dir": "logs/session_runner",
@@ -83,16 +83,16 @@
       "id": "pvt1",
       "at": "+20 min",
       "title": "PVT (1)",
-      "instructions": "Press Start: the PVT opens in the browser and recording starts. Press Done when the PVT has finished: that stops the recording.",
-      "more": "The PVT gets participant and session in its web address.",
+      "instructions": "Press Start: the PVT (3 min, space bar) opens full screen and recording starts. Press Done when it has closed.",
+      "more": "Participant and session are passed in (no dialog). The participant presses space to begin. Nothing else may open or take the focus during the 3 minutes: key presses outside the PVT window are lost. Esc then Y quits (saved as aborted). The recording stops a few seconds after the PVT closes.",
       "prompts": [
         "Physio Recorder: 1 Check signals, all channels green"
       ],
       "launch": {
-        "open": "https://FILL IN/pvt?participant={participant}&session={session}",
-        "pending": "PVT web address not known yet"
+        "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "pvt.py", "--participant", "{participant}", "--session", "{session}", "--version", "3", "--label", "pvt1", "--data-dir", "C:\\cannabodies\\plux-lsl\\data"],
+        "cwd": "C:\\cannabodies\\pvt"
       },
-      "physio": {"recording": "PVT 1 (web)", "control": "start_stop"}
+      "physio": {"recording": "PVT 1", "control": "while_running", "wait_for_stream": "PVT"}
     },
     {
       "id": "effort",
@@ -176,16 +176,16 @@
       "id": "pvt2",
       "at": "after task B",
       "title": "PVT (2)",
-      "instructions": "Press Start: the PVT opens in the browser and recording starts. Press Done when the PVT has finished: that stops the recording.",
-      "more": "The PVT gets participant and session in its web address.",
+      "instructions": "Press Start: the PVT (3 min, space bar) opens full screen and recording starts. Press Done when it has closed.",
+      "more": "Participant and session are passed in (no dialog). The participant presses space to begin. Nothing else may open or take the focus during the 3 minutes: key presses outside the PVT window are lost. Esc then Y quits (saved as aborted). The recording stops a few seconds after the PVT closes.",
       "prompts": [
         "Physio Recorder: 1 Check signals, all channels green"
       ],
       "launch": {
-        "open": "https://FILL IN/pvt?participant={participant}&session={session}",
-        "pending": "PVT web address not known yet"
+        "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "pvt.py", "--participant", "{participant}", "--session", "{session}", "--version", "3", "--label", "pvt2", "--data-dir", "C:\\cannabodies\\plux-lsl\\data"],
+        "cwd": "C:\\cannabodies\\pvt"
       },
-      "physio": {"recording": "PVT 2 (web)", "control": "start_stop"}
+      "physio": {"recording": "PVT 2", "control": "while_running", "wait_for_stream": "PVT"}
     },
     {
       "id": "samples-155",
@@ -228,16 +228,16 @@
       "id": "pvt3",
       "at": "+175 min",
       "title": "PVT (3)",
-      "instructions": "Press Start: the PVT opens in the browser and recording starts. Press Done when the PVT has finished: that stops the recording.",
-      "more": "The PVT gets participant and session in its web address.",
+      "instructions": "Press Start: the PVT (3 min, space bar) opens full screen and recording starts. Press Done when it has closed.",
+      "more": "Participant and session are passed in (no dialog). The participant presses space to begin. Nothing else may open or take the focus during the 3 minutes: key presses outside the PVT window are lost. Esc then Y quits (saved as aborted). The recording stops a few seconds after the PVT closes.",
       "prompts": [
         "Physio Recorder: 1 Check signals, all channels green"
       ],
       "launch": {
-        "open": "https://FILL IN/pvt?participant={participant}&session={session}",
-        "pending": "PVT web address not known yet"
+        "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "pvt.py", "--participant", "{participant}", "--session", "{session}", "--version", "3", "--label", "pvt3", "--data-dir", "C:\\cannabodies\\plux-lsl\\data"],
+        "cwd": "C:\\cannabodies\\pvt"
       },
-      "physio": {"recording": "PVT 3 (web)", "control": "start_stop"}
+      "physio": {"recording": "PVT 3", "control": "while_running", "wait_for_stream": "PVT"}
     },
     {
       "id": "departure",

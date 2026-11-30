@@ -42,8 +42,8 @@ import handoff
 # the task's LSL marker stream that must be online before recording starts; whether the
 # RRST airflow sensor ("Flow" stream) is expected; and for tasks, the prefix of the task's
 # end marker (compared with the start of the marker's first word; the recording then stops
-# by itself, END_GRACE_S later). minutes None and markers None: a task without markers (a web task in the
-# browser): no fixation screen, runs until Stop recording (or the Session Runner's Done).
+# by itself, END_GRACE_S later). minutes None and markers None: no fixation screen, runs until Stop recording or until the
+# Session Runner stops it (rest + VAS and the PVT, whose marker streams are recorded when online; a web task).
 # handoff.RECORDINGS lists the same names for the Session Runner (a test keeps them in step).
 PRESETS = {
     "Rest - baseline": {"task": "restbaseline", "minutes": 15, "markers": None, "flow": False},
@@ -55,9 +55,9 @@ PRESETS = {
     "HRD": {"task": "hrd", "minutes": None, "markers": "HRD", "flow": False,
             "end": "HRD_end"},                # HRD_end, HRD_end_early <reason>
     "Rest + VAS": {"task": "restvas", "minutes": None, "markers": None, "flow": False},  # vas_ratings.py
-    "PVT 1 (web)": {"task": "pvt1", "minutes": None, "markers": None, "flow": False},
-    "PVT 2 (web)": {"task": "pvt2", "minutes": None, "markers": None, "flow": False},
-    "PVT 3 (web)": {"task": "pvt3", "minutes": None, "markers": None, "flow": False},
+    "PVT 1": {"task": "pvt1", "minutes": None, "markers": None, "flow": False},
+    "PVT 2": {"task": "pvt2", "minutes": None, "markers": None, "flow": False},
+    "PVT 3": {"task": "pvt3", "minutes": None, "markers": None, "flow": False},
 }
 LEAD_IN_S = 3        # recorder warm-up before the participant screen appears
 LOST_S = 10          # no data for this long during a window = connection lost

@@ -418,9 +418,13 @@ def test_full_battery_passes_every_value_and_types_nothing():
     assert by_id["rest-vas"]["physio"] == {"recording": "Rest + VAS", "control": "while_running",
                                            "wait_for_stream": "VAS"}
     assert by_id["rest-vas"]["at"] == "+10\u201315 min"
-    for sid in ("pvt1", "pvt2", "pvt3"):
-        assert by_id[sid]["launch"]["pending"] and sr.is_url(by_id[sid]["launch"]["open"])
-        assert by_id[sid]["physio"]["control"] == "start_stop"
+    for n in (1, 2, 3):
+        pvt = sr.filled_launch(by_id[f"pvt{n}"]["launch"], VALUES)
+        assert pvt == {"command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "pvt.py",
+                                   "--participant", "0007", "--session", "1", "--version", "3", "--label", f"pvt{n}",
+                                   "--data-dir", "C:\\cannabodies\\plux-lsl\\data"], "cwd": "C:\\cannabodies\\pvt"}
+        assert by_id[f"pvt{n}"]["physio"] == {"recording": f"PVT {n}", "control": "while_running",
+                                              "wait_for_stream": "PVT"}
     assert {s["physio"]["recording"] for s in p["steps"] if s["physio"] and s["physio"]["control"] == "task"} == \
         {"HRD", "RRST", "Effort task (dynamometer)"}
 
@@ -472,7 +476,7 @@ def test_demo_simulates_the_recorder_and_says_what_a_real_session_does():
         "Real session: the Physio Recorder fills in 0007 / 1 / HRD and starts recording when HRD starts.")
     assert sr.physio_note(full["hrd"], who) == "The Physio Recorder fills in 0007 / 1 / HRD and starts recording " \
                                                "when HRD starts."
-    assert "records from Start until Done" in sr.physio_note(full["pvt1"], who, demo=True)
+    assert "until the program closes" in sr.physio_note(full["pvt1"], who, demo=True)
     assert "until the program closes" in sr.physio_note(full["rest-vas"], who, demo=True)
     assert "when the task starts" in sr.physio_note(full["effort"], who)
     assert sr.physio_note(full["samples-10"], who, demo=True) is None
@@ -482,5 +486,5 @@ def test_demo_simulates_the_recorder_and_says_what_a_real_session_does():
     assert sr.demo_pill(full["hrd"], sr.NOT_STARTED) == ("Recorder (demo): has the values", "ok")
     assert sr.demo_pill(full["hrd"], sr.STARTED, running=True) == ("Recorder (demo): recording HRD", "ok")
     assert sr.demo_pill(full["hrd"], sr.STARTED, running=False)[0] == "Recorder (demo): has the values"
-    assert sr.demo_pill(full["pvt1"], sr.STARTED)[0] == "Recorder (demo): recording PVT 1 (web)"
+    assert sr.demo_pill(full["pvt1"], sr.STARTED, running=True)[0] == "Recorder (demo): recording PVT 1"
 
