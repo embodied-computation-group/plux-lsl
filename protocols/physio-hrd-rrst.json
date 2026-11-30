@@ -1,5 +1,5 @@
 {
-  "_note": "Step order rest -> HRD / RRST is PROVISIONAL until Micah confirms. HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. Every task gets participant and session from the Session Runner (no dialog to fill in), and so does the Physio Recorder. Instructions: at most two short lines (200 characters); longer explanations go into \"more\". Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check physio-hrd-rrst",
+  "_note": "Step order rest -> HRD / RRST is PROVISIONAL until Micah confirms. HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. Every task gets participant and session from the Session Runner (no dialog to fill in), and so does the Physio Recorder. Instructions: at most two short lines (200 characters); longer explanations go into \"more\". \"variants\" are extra arguments added to a step's command in the Short test and Tutorials only modes and for its tutorial level (\"tutorial\"); see the README. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check physio-hrd-rrst",
   "name": "Physio, HRD, RRST",
   "order_status": "Step order and counterbalance rule PROVISIONAL (participant_parity) - confirm with Micah",
   "log_dir": "logs/session_runner",
@@ -33,7 +33,9 @@
         "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "hrd_launcher.py", "--participant", "{participant}", "--session", "{session}", "--signal", "plux", "--language", "{language}", "--response", "mouse"],
         "cwd": "C:\\cannabodies\\cardioception"
       },
-      "physio": {"recording": "HRD", "control": "task"}
+      "physio": {"recording": "HRD", "control": "task"},
+      "variants": {"test": ["--test-trials", "5"], "tutorial_only": ["--tutorial-only"], "tutorial_full": ["--tutorial", "full"], "tutorial_reminder": ["--tutorial", "reminder"], "tutorial_off": ["--tutorial", "off"]},
+      "tutorial": "reminder"
     },
     {
       "id": "rrst",
@@ -51,7 +53,9 @@
         "command": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:\\cannabodies\\launchers\\Start-RRST.ps1", "-Participant", "{participant}", "-Session", "{session}", "-Language", "e"],
         "returns": "started"
       },
-      "physio": {"recording": "RRST", "control": "task"}
+      "physio": {"recording": "RRST", "control": "task"},
+      "variants": {"test": ["-Trials", "4"], "tutorial_only": ["-TutorialOnly"], "tutorial_full": ["-Tutorial", "Full"], "tutorial_reminder": ["-Tutorial", "Reminder"], "tutorial_off": []},
+      "tutorial": "reminder"
     }
   ]
 }

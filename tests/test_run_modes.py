@@ -403,3 +403,49 @@ def test_check_lists_each_steps_variants(tmp_path, capsys):
     assert "Short test" not in out.split("effort:")[0]   # hrd and rrst have a short version
 
 
+# ---- the shipped protocols
+
+SHIPPED_HRD = dict(HRD_VARIANTS)
+SHIPPED_RRST = dict(RRST_VARIANTS)
+
+
+def test_shipped_hrd_and_rrst_variants():
+    for name in ("full-battery", "hrd-rrst", "physio-hrd-rrst", "rrst-only"):
+        by_id = {s["id"]: s for s in sr.load_protocol(name)["steps"]}
+        if "hrd" in by_id:
+            assert by_id["hrd"]["variants"] == SHIPPED_HRD, name
+            assert by_id["hrd"]["tutorial"] == {"default": "reminder"}, name
+        assert by_id["rrst"]["variants"] == SHIPPED_RRST, name
+        assert by_id["rrst"]["tutorial"] == {"default": "reminder"}, name
+        for sid, s in by_id.items():
+            if sid not in ("hrd", "rrst", "rest-vas", "pvt1", "pvt2", "pvt3"):
+                assert s["variants"] == {} and s["tutorial"] is None, (name, sid)
+
+
+def test_shipped_full_battery_other_variants():
+    by_id = {s["id"]: s for s in sr.load_protocol("full-battery")["steps"]}
+    assert by_id["rest-vas"]["variants"] == {"test": ["--rest-seconds", "10"]}
+    assert by_id["pvt1"]["variants"] == {"test": ["--practice"], "tutorial_only": ["--practice"]}
+    assert by_id["pvt2"]["variants"] == {"test": ["--practice"]} == by_id["pvt3"]["variants"]
+    assert by_id["effort"]["variants"] == {}
+    for sid in ("rest-vas", "pvt1", "pvt2", "pvt3", "effort"):
+        assert by_id[sid]["tutorial"] is None, sid
+    # rest-vas in a short test: --rest-seconds 300 then 10 (argparse takes the last value)
+    vas = sr.filled_launch(by_id["rest-vas"]["launch"], VALUES, sr.step_args(by_id["rest-vas"], "test", "901"))
+    assert vas["command"][-4:] == ["--rest-seconds", "300", "--rest-seconds", "10"]
+
+
+def test_shipped_full_battery_tutorials_only_day():
+    p = sr.load_protocol("full-battery")
+    plan, who, _ = sr.session_plan(p, ("JD", "0007", "0"), "tutorial_only")
+    assert [s["id"] for s in plan["steps"]] == ["pvt1", "hrd", "rrst"]   # participant 0007 is odd: HRD first
+    assert [sr.step_args(s, "tutorial_only", "0") for s in plan["steps"]] == [["--practice"], ["--tutorial-only"],
+                                                                          ["-TutorialOnly"]]
+
+
+def test_shipped_protocols_real_and_test_arguments():
+    by_id = {s["id"]: s for s in sr.load_protocol("hrd-rrst")["steps"]}
+    hrd = sr.filled_launch(by_id["hrd"]["launch"], VALUES, sr.step_args(by_id["hrd"], "real", "1"))
+    assert hrd["command"][-2:] == ["--tutorial", "reminder"]
+    rrst = sr.filled_launch(by_id["rrst"]["launch"], VALUES, sr.step_args(by_id["rrst"], "test", "901"))
+    assert rrst["command"][-4:] == ["-Language", "e", "-Trials", "4"]  # RRST takes even trial counts only

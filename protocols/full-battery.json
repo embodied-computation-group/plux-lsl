@@ -1,5 +1,5 @@
 {
-  "_note": "One visit (all three visits identical). Times are minutes from administration (the time-zero step); the two interoception tasks and PVT 2 follow the effort task (clock times to come). HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. Each place in the list keeps its \"at\" when the two swap. The PVT is the 3-minute version (C:\\cannabodies\\pvt, run with the HRD environment's Python); its files go into the Physio Recorder's data folder. The questionnaires at each time point are one Qualtrics battery, so they are one tick; each blood tube keeps its own tick. Instructions: at most two short lines (200 characters); longer explanations go into \"more\". Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check full-battery",
+  "_note": "One visit (all three visits identical). Times are minutes from administration (the time-zero step); the two interoception tasks and PVT 2 follow the effort task (clock times to come). HRD and RRST are counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. Each place in the list keeps its \"at\" when the two swap. The PVT is the 3-minute version (C:\\cannabodies\\pvt, run with the HRD environment's Python); its files go into the Physio Recorder's data folder. The questionnaires at each time point are one Qualtrics battery, so they are one tick; each blood tube keeps its own tick. Instructions: at most two short lines (200 characters); longer explanations go into \"more\". \"variants\" are extra arguments added to a step's command in the Short test and Tutorials only modes and for its tutorial level (\"tutorial\"); see the README. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check full-battery",
   "name": "Full battery",
   "order_status": "Counterbalance rule PROVISIONAL (participant_parity) - confirm with Micah",
   "log_dir": "logs/session_runner",
@@ -77,7 +77,8 @@
         "command": ["C:\\cannabodies\\plux-lsl\\.venv\\Scripts\\pythonw.exe", "vas_ratings.py", "--participant", "{participant}", "--session", "{session}", "--set", "rest-body", "--rest-seconds", "300"],
         "cwd": "C:\\cannabodies\\plux-lsl"
       },
-      "physio": {"recording": "Rest + VAS", "control": "while_running", "wait_for_stream": "VAS"}
+      "physio": {"recording": "Rest + VAS", "control": "while_running", "wait_for_stream": "VAS"},
+      "variants": {"test": ["--rest-seconds", "10"]}
     },
     {
       "id": "pvt1",
@@ -92,7 +93,8 @@
         "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "pvt.py", "--participant", "{participant}", "--session", "{session}", "--version", "3", "--label", "pvt1", "--data-dir", "C:\\cannabodies\\plux-lsl\\data"],
         "cwd": "C:\\cannabodies\\pvt"
       },
-      "physio": {"recording": "PVT 1", "control": "while_running", "wait_for_stream": "PVT"}
+      "physio": {"recording": "PVT 1", "control": "while_running", "wait_for_stream": "PVT"},
+      "variants": {"test": ["--practice"], "tutorial_only": ["--practice"]}
     },
     {
       "id": "effort",
@@ -137,7 +139,9 @@
         "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "hrd_launcher.py", "--participant", "{participant}", "--session", "{session}", "--signal", "plux", "--language", "{language}", "--response", "mouse"],
         "cwd": "C:\\cannabodies\\cardioception"
       },
-      "physio": {"recording": "HRD"}
+      "physio": {"recording": "HRD"},
+      "variants": {"test": ["--test-trials", "5"], "tutorial_only": ["--tutorial-only"], "tutorial_full": ["--tutorial", "full"], "tutorial_reminder": ["--tutorial", "reminder"], "tutorial_off": ["--tutorial", "off"]},
+      "tutorial": "reminder"
     },
     {
       "id": "samples-110",
@@ -170,7 +174,9 @@
         "command": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:\\cannabodies\\launchers\\Start-RRST.ps1", "-Participant", "{participant}", "-Session", "{session}", "-Language", "e"],
         "returns": "started"
       },
-      "physio": {"recording": "RRST"}
+      "physio": {"recording": "RRST"},
+      "variants": {"test": ["-Trials", "4"], "tutorial_only": ["-TutorialOnly"], "tutorial_full": ["-Tutorial", "Full"], "tutorial_reminder": ["-Tutorial", "Reminder"], "tutorial_off": []},
+      "tutorial": "reminder"
     },
     {
       "id": "pvt2",
@@ -185,7 +191,8 @@
         "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "pvt.py", "--participant", "{participant}", "--session", "{session}", "--version", "3", "--label", "pvt2", "--data-dir", "C:\\cannabodies\\plux-lsl\\data"],
         "cwd": "C:\\cannabodies\\pvt"
       },
-      "physio": {"recording": "PVT 2", "control": "while_running", "wait_for_stream": "PVT"}
+      "physio": {"recording": "PVT 2", "control": "while_running", "wait_for_stream": "PVT"},
+      "variants": {"test": ["--practice"]}
     },
     {
       "id": "samples-155",
@@ -237,7 +244,8 @@
         "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "pvt.py", "--participant", "{participant}", "--session", "{session}", "--version", "3", "--label", "pvt3", "--data-dir", "C:\\cannabodies\\plux-lsl\\data"],
         "cwd": "C:\\cannabodies\\pvt"
       },
-      "physio": {"recording": "PVT 3", "control": "while_running", "wait_for_stream": "PVT"}
+      "physio": {"recording": "PVT 3", "control": "while_running", "wait_for_stream": "PVT"},
+      "variants": {"test": ["--practice"]}
     },
     {
       "id": "departure",

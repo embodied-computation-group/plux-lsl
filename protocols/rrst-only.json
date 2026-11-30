@@ -1,5 +1,5 @@
 {
-  "_note": "RRST only is PROVISIONAL until Micah confirms. RRST gets participant, session and language from the Session Runner (no questions to answer), and the Physio Recorder gets participant, session and the recording type. Instructions: at most two short lines (200 characters); longer explanations go into \"more\". Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check rrst-only",
+  "_note": "RRST only is PROVISIONAL until Micah confirms. RRST gets participant, session and language from the Session Runner (no questions to answer), and the Physio Recorder gets participant, session and the recording type. Instructions: at most two short lines (200 characters); longer explanations go into \"more\". \"variants\" are extra arguments added to a step's command in the Short test and Tutorials only modes and for its tutorial level (\"tutorial\"); see the README. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check rrst-only",
   "name": "RRST only",
   "order_status": "Step order PROVISIONAL - confirm with Micah",
   "log_dir": "logs/session_runner",
@@ -23,7 +23,9 @@
         "command": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:\\cannabodies\\launchers\\Start-RRST.ps1", "-Participant", "{participant}", "-Session", "{session}", "-Language", "e"],
         "returns": "started"
       },
-      "physio": {"recording": "RRST", "control": "task"}
+      "physio": {"recording": "RRST", "control": "task"},
+      "variants": {"test": ["-Trials", "4"], "tutorial_only": ["-TutorialOnly"], "tutorial_full": ["-Tutorial", "Full"], "tutorial_reminder": ["-Tutorial", "Reminder"], "tutorial_off": []},
+      "tutorial": "reminder"
     }
   ]
 }
