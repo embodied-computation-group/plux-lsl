@@ -68,7 +68,8 @@ def test_smaller_protocols_launch_like_the_full_battery():
     assert sr.load_protocol("physio-hrd-rrst")["counterbalance"] == {"steps": ["hrd", "rrst"],
                                                                       "rule": "participant_parity"}
     assert sr.load_protocol("rrst-only")["counterbalance"] is None
-    assert sr.load_protocol("hrd-rrst")["counterbalance"] is None   # tasks only, fixed order
+    assert sr.load_protocol("hrd-rrst")["counterbalance"] == {"steps": ["hrd", "rrst"],
+                                                               "rule": "participant_parity"}
 
 
 def test_shipped_protocols_name_no_site():

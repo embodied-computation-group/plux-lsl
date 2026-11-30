@@ -126,7 +126,7 @@ LOG NOT SAVED*, write things down on paper and tell the researcher.
 One file per protocol in `protocols\`, named by content: `full-battery.json` (one visit: checklist steps
 for tests, blood samples, questionnaires and administration; rest + body ratings, PVT 1-3, effort task,
 HRD and RRST counterbalanced; every task launched with the values passed in), `physio-hrd-rrst.json`
-(rest, then HRD and RRST counterbalanced), `hrd-rrst.json` (tasks only: HRD, then RRST, fixed order; no checklist,
+(rest, then HRD and RRST counterbalanced), `hrd-rrst.json` (tasks only: HRD and RRST counterbalanced; no checklist,
 questionnaire or sample steps) and `rrst-only.json` (one RRST step). All four launch the tasks
 with the same command lines and drive the Physio Recorder the same way; none has a yellow "type this" box. Keys starting with `_` are notes and are ignored; any other unknown key is an
 error (catches typos).

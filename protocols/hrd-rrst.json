@@ -1,11 +1,12 @@
 {
-  "_note": "Tasks only: HRD, then RRST. No checklist, questionnaire or sample steps (surveys are entered elsewhere). Fixed order, as in the visit timeline; to counterbalance instead, add \"counterbalance\": {\"steps\": [\"hrd\", \"rrst\"], \"rule\": \"participant_parity\"}. Every task gets participant and session from the Session Runner (no dialog to fill in), and so does the Physio Recorder. \"variants\" are extra arguments added to a step's command in the Short test and Tutorials only modes and for its tutorial level (\"tutorial\"); see the README. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check hrd-rrst",
+  "_note": "Tasks only: HRD and RRST, counterbalanced. No checklist, questionnaire or sample steps (surveys are entered elsewhere). Counterbalance rule participant_parity = odd participant numbers do HRD first, even ones RRST first; to change the rule, replace the one word with session_parity or ask. Every task gets participant and session from the Session Runner (no dialog to fill in), and so does the Physio Recorder. \"variants\" are extra arguments added to a step's command in the Short test and Tutorials only modes and for its tutorial level (\"tutorial\"); see the README. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check hrd-rrst",
   "name": "HRD, RRST",
-  "order_status": "Fixed order HRD -> RRST (visit timeline) PROVISIONAL - confirm with Micah",
+  "order_status": "Counterbalance rule PROVISIONAL (participant_parity) - confirm with Micah",
   "log_dir": "logs/session_runner",
   "devices": ["physio_recorder", "rrst_teensy", "sensorbridge"],
   "participant_digits_only": true,
   "language": "english",
+  "counterbalance": {"steps": ["hrd", "rrst"], "rule": "participant_parity"},
   "steps": [
     {
       "id": "hrd",
