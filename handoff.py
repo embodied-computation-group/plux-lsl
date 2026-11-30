@@ -42,7 +42,8 @@ REPLACE_WAIT_S = 0.05    # ... this long apart, then the PermissionError is rais
 
 # The Physio Recorder's recording types (physio_app.PRESETS; a test keeps the two in step):
 # "timed" = fixed minutes behind a fixation screen, stops by itself; "task" = started and stopped by the
-# task's own LSL markers; "untimed" = no fixed length, started and stopped by the Session Runner (rest + VAS, the PVT, a web task).
+# task's own LSL markers; "untimed" = no fixed length, started and stopped by the Session Runner (rest + VAS, the PVT,
+# the post-task ratings after HRD / RRST, a web task).
 RECORDINGS = {
     "Rest - baseline": "timed",
     "Rest - peak": "timed",
@@ -53,6 +54,8 @@ RECORDINGS = {
     "PVT 1": "untimed",
     "PVT 2": "untimed",
     "PVT 3": "untimed",
+    "Post-task ratings HRD": "untimed",
+    "Post-task ratings RRST": "untimed",
 }
 # step "physio" control -> the recording kind it needs. task: the task's markers start and stop it; start:
 # the runner starts it, the recorder's timer stops it; start_stop: the runner starts it at Start and stops it

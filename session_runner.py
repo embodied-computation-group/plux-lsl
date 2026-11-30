@@ -56,12 +56,18 @@ PHYSIO_TITLE = "Physio Recorder"   # physio_app.py's window title
 NOT_STARTED, STARTED, DONE, PROBLEM, SKIPPED = "not started", "started", "done", "problem", "skipped"
 FINISHED = (DONE, PROBLEM, SKIPPED)   # the RA has dealt with the step (Next step is allowed)
 STEP_KEYS = {"id", "title", "instructions", "more", "prompts", "launch", "type_into_task", "kind", "at", "time_zero",
-             "physio", "variants", "tutorial"}
+             "physio", "variants", "tutorial", "after"}
 INSTRUCTIONS_MAX = 200   # characters: about two short lines on a 1366x768 screen; longer text goes into "more"
 TOP_KEYS = {"name", "order_status", "log_dir", "devices", "participant_digits_only", "steps", "language",
             "counterbalance"}
 LAUNCH_KEYS = {"open", "command", "cwd", "pending", "returns"}
 RETURNS = ("end", "started")   # the launched program exits when the task ends / once it has started the task
+# A step's "after": a program Done opens before the next step (the post-task ratings). It must exit when it is
+# finished (exit code 0: the next step opens), so it is a "command" only. Not in Tutorials only.
+AFTER_KEYS = {"title", "command", "cwd", "physio"}
+AFTER_TITLE = "Post-task ratings"
+AFTER_AGAIN = "{title} again"   # the Done button once the after-program has failed: opens it again
+AFTER_RUN = ":after"            # open_runs key of an after-program's recording: "<step id>:after"
 
 # Run modes, picked on the start screen. "test": participant 9999, session 901-999 (the next free one on this
 # laptop), each step's "test" variant (a short version). "tutorial_only": session 0 (training day), only the
@@ -204,6 +210,76 @@ def _check_variants(step, where, problems):
     return clean, (dict(tutorial) if ok else None)
 
 
+def _check_physio(physio, command, where, problems, what="\"physio\""):
+    """A step's (or an after-program's) "physio", cleaned: {"recording", "control", "wait_for_stream"}, or
+    None (none, or unusable: problems are added). command: there is a "command" program to run it with."""
+    if physio is None:
+        return None
+    name = what.replace('"physio"', "physio")   # "physio" / after "physio" -> physio / after physio
+    if not (isinstance(physio, dict) and not set(physio) - {"recording", "control", "wait_for_stream"}
+            and physio.get("recording") in handoff.RECORDINGS
+            and physio.get("control", "task") in handoff.CONTROLS
+            and re.fullmatch(r"[A-Za-z0-9_-]+", str(physio.get("wait_for_stream", "x")))):
+        problems.append(f"{where}: {what} must be {{\"recording\": one of "
+                        + ", ".join(handoff.RECORDINGS) + ", \"control\": "
+                        + " / ".join(handoff.CONTROLS) + ", optional \"wait_for_stream\": an LSL stream name}")
+        return None
+    physio = {"recording": physio["recording"], "control": physio.get("control", "task"),
+              "wait_for_stream": physio.get("wait_for_stream")}
+    if physio["wait_for_stream"] and physio["control"] != "while_running":
+        problems.append(f"{where}: {name} \"wait_for_stream\" works only with control \"while_running\"")
+    need = handoff.CONTROLS[physio["control"]]
+    if handoff.RECORDINGS[physio["recording"]] != need:
+        problems.append(f"{where}: {name} control \"{physio['control']}\" needs a {need} recording; "
+                        f"{physio['recording']} is {handoff.RECORDINGS[physio['recording']]}")
+    if physio["control"] == "while_running" and not command:
+        problems.append(f"{where}: {name} control \"while_running\" needs a \"command\" launch (the "
+                        "recording runs while that program runs)")
+    return physio
+
+
+def _check_after(after, kind, where, problems):
+    """A step's "after" (the program Done opens before the next step), cleaned: {"title", "command", "cwd",
+    "physio"} (cwd and physio may be None), or None. Problems are added to the list."""
+    if after is None:
+        return None
+    if not isinstance(after, dict) or set(after) - AFTER_KEYS:
+        problems.append(f"{where}: \"after\" must be {{\"command\": [...], \"cwd\": ...}} (optional \"title\", "
+                        "\"physio\"): a program that closes when it is finished")
+        return None
+    n = len(problems)
+    if kind == "info":
+        problems.append(f"{where}: \"after\" works only on a task step (Done on it opens the program)")
+    cmd = after.get("command")
+    if "command" not in after:
+        problems.append(f"{where}: \"after\" needs \"command\": [\"<program>\", \"arg\", ...]")
+    elif not (isinstance(cmd, list) and cmd and all(isinstance(c, str) and c for c in cmd)):
+        problems.append(f"{where}: after \"command\" must be a list of strings, e.g. [\"C:\\\\...\\\\pythonw.exe\", "
+                        "\"vas_ratings.py\"]")
+    cwd = after.get("cwd")
+    if cwd is not None and not isinstance(cwd, str):
+        problems.append(f"{where}: after \"cwd\" must be a folder path")
+    for value in ([cwd] if isinstance(cwd, str) else []) + (cmd if isinstance(cmd, list) else []):
+        if isinstance(value, str):
+            _check_tokens(value, where, "after", problems)
+    title = after.get("title", AFTER_TITLE)
+    if not (isinstance(title, str) and 0 < len(title.strip()) <= 40):
+        problems.append(f"{where}: after \"title\" must be a short text (shown as \"<title> running...\"), "
+                        f"default \"{AFTER_TITLE}\"")
+    physio = _check_physio(after.get("physio"), True, where, problems, what="after \"physio\"")
+    if physio is not None and physio["control"] != "while_running":
+        problems.append(f"{where}: after \"physio\" control must be \"while_running\" (the recording runs while "
+                        "the after-program runs)")
+    if len(problems) > n:
+        return None
+    return {"title": title.strip(), "command": list(cmd), "cwd": cwd, "physio": physio}
+
+
+def after_launch(after):
+    """The after-program as a launch ({"command", "cwd"}), for start_launch and launch_problem."""
+    return {"command": list(after["command"]), **({"cwd": after["cwd"]} if after.get("cwd") else {})}
+
+
 def validate_protocol(raw, root=ROOT):
     """The protocol as a clean dict, or ProtocolError listing every problem."""
     if not isinstance(raw, dict):
@@ -273,36 +349,16 @@ def validate_protocol(raw, root=ROOT):
         if not isinstance(time_zero, bool):
             problems.append(f"{where}: \"time_zero\" must be true or false")
             time_zero = False
-        physio = step.get("physio")
-        if physio is not None:
-            if not (isinstance(physio, dict) and not set(physio) - {"recording", "control", "wait_for_stream"}
-                    and physio.get("recording") in handoff.RECORDINGS
-                    and physio.get("control", "task") in handoff.CONTROLS
-                    and re.fullmatch(r"[A-Za-z0-9_-]+", str(physio.get("wait_for_stream", "x")))):
-                problems.append(f"{where}: \"physio\" must be {{\"recording\": one of "
-                                + ", ".join(handoff.RECORDINGS) + ", \"control\": "
-                                + " / ".join(handoff.CONTROLS) + ", optional \"wait_for_stream\": an LSL stream name}")
-                physio = None
-            else:
-                physio = {"recording": physio["recording"], "control": physio.get("control", "task"),
-                          "wait_for_stream": physio.get("wait_for_stream")}
-                if physio["wait_for_stream"] and physio["control"] != "while_running":
-                    problems.append(f"{where}: physio \"wait_for_stream\" works only with control \"while_running\"")
-                need = handoff.CONTROLS[physio["control"]]
-                if handoff.RECORDINGS[physio["recording"]] != need:
-                    problems.append(f"{where}: physio control \"{physio['control']}\" needs a {need} recording; "
-                                    f"{physio['recording']} is {handoff.RECORDINGS[physio['recording']]}")
-                if physio["control"] == "while_running" and not (isinstance(step.get("launch"), dict)
-                                                                 and "command" in step["launch"]):
-                    problems.append(f"{where}: physio control \"while_running\" needs a \"command\" launch (the "
-                                    "recording runs while that program runs)")
+        command = isinstance(step.get("launch"), dict) and "command" in step["launch"]
+        physio = _check_physio(step.get("physio"), command, where, problems)
         if kind == "info" and (step.get("launch") is not None or physio is not None):
             problems.append(f"{where}: a \"kind\": \"info\" step opens nothing (launch null, no physio)")
         variants, tutorial = _check_variants(step, where, problems)
+        after = _check_after(step.get("after"), kind, where, problems)
         clean_steps.append({"id": sid, "title": step.get("title"), "instructions": step.get("instructions"),
                             "more": more.strip(), "prompts": prompts, "launch": step.get("launch"), "type_into_task": typed,
                             "kind": kind, "at": at.strip() if at else None, "time_zero": time_zero,
-                            "physio": physio, "variants": variants, "tutorial": tutorial})
+                            "physio": physio, "variants": variants, "tutorial": tutorial, "after": after})
     if sum(s["time_zero"] for s in clean_steps) > 1:
         problems.append("only one step can have \"time_zero\": true")
     language = raw.get("language", DEFAULT_LANGUAGE)
@@ -336,7 +392,7 @@ def validate_protocol(raw, root=ROOT):
 
 
 def load_protocol(name_or_path, folder=PROTOCOL_DIR, root=ROOT, demo=False):
-    """Read and check a protocol file. demo: every launch opens Notepad instead."""
+    """Read and check a protocol file. demo: every launch (and after-program) opens Notepad instead."""
     path = protocol_path(name_or_path, folder)
     if not path.is_file():
         names = ", ".join(protocol_names(folder)) or "none"
@@ -353,6 +409,8 @@ def load_protocol(name_or_path, folder=PROTOCOL_DIR, root=ROOT, demo=False):
         for step in protocol["steps"]:
             if step["launch"] is not None:
                 step["launch"] = dict(DEMO_LAUNCH)
+            if step["after"] is not None:
+                step["after"] = dict(step["after"], command=list(DEMO_LAUNCH["command"]), cwd=None)
     return protocol
 
 
@@ -530,11 +588,12 @@ def mode_fields(mode, log_dir):
 
 def steps_for_mode(protocol, mode):
     """The protocol for a session in this mode. Tutorials only: just the steps with a "tutorial_only"
-    variant (every other step, checklists included, is left out). Other modes: the protocol as it is.
-    Raises ValueError (a message for the RA) when tutorials only would leave no step."""
+    variant (every other step, checklists included, is left out), without their after-programs (no
+    post-task ratings on a training day). Other modes: the protocol as it is (a short test runs the
+    after-programs too). Raises ValueError (a message for the RA) when tutorials only would leave no step."""
     if mode != "tutorial_only":
         return protocol
-    steps = [s for s in protocol["steps"] if "tutorial_only" in (s.get("variants") or {})]
+    steps = [dict(s, after=None) for s in protocol["steps"] if "tutorial_only" in (s.get("variants") or {})]
     if not steps:
         raise ValueError(f"{protocol['name']} has no tutorial steps: pick another protocol or mode")
     return dict(protocol, steps=steps)
@@ -766,7 +825,8 @@ class Session:
         self.events = []
         self.log_error = None
         self.time_zero = None   # when the time-zero step (administration) was marked Done
-        self.steps = [{"id": s["id"], "title": s["title"], "status": NOT_STARTED, "attempts": [], "notes": []}
+        self.steps = [{"id": s["id"], "title": s["title"], "status": NOT_STARTED, "attempts": [], "notes": [],
+                       **({"after": []} if s.get("after") else {})}   # after-program attempts (post-task ratings)
                       for s in protocol["steps"]]
         self.txt_path, self.json_path = log_paths(protocol["log_dir"], who["participant"], who["session"],
                                                   self.started, demo)
@@ -894,6 +954,44 @@ class Session:
         what = "launcher" if returns == "started" else "task program"
         self.event("EXIT", step_id, f"attempt {attempt}: {what} exited with code {code}")
 
+    def after_title(self, step_id):
+        spec = next((p for p in self.protocol["steps"] if p["id"] == step_id), {})
+        return (spec.get("after") or {}).get("title", AFTER_TITLE)
+
+    def after_start(self, step_id):
+        """The step's after-program (post-task ratings) was opened after Done: a numbered attempt of its own,
+        in the step's "after" list (the task's own attempts are unchanged). Returns its number."""
+        s = self.step(step_id)
+        runs = s.setdefault("after", [])
+        n = len(runs) + 1
+        runs.append({"n": n, "started": self.now().isoformat(), "ended": None, "exit_code": None})
+        self.event("AFTER", step_id, f"{self.after_title(step_id)} attempt {n} opened")
+        return n
+
+    def _after_attempt(self, step_id, attempt):
+        return next(a for a in self.step(step_id)["after"] if a["n"] == attempt)
+
+    def after_exited(self, step_id, attempt, code):
+        self._after_attempt(step_id, attempt).update(ended=self.now().isoformat(), exit_code=code)
+        self.event("EXIT", step_id, f"{self.after_title(step_id)} attempt {attempt}: exited with code {code}")
+
+    def after_launch_failed(self, step_id, attempt, message):
+        self._after_attempt(step_id, attempt).update(ended=self.now().isoformat(), error=message)
+        self.event("NOLAUNCH", step_id, f"{self.after_title(step_id)} attempt {attempt} could not be opened: "
+                                        f"{message}")
+
+    def after_summary(self, step_id):
+        """For the end summary: the latest after-program attempt if it did not end with exit code 0, else ""."""
+        runs = self.step(step_id).get("after") or []
+        if not runs:
+            return ""
+        last, title = runs[-1], self.after_title(step_id)
+        if last.get("error"):
+            return f"{title} not opened ({last['error']})"
+        if last["ended"] is None:
+            return f"{title} still running"
+        return "" if last["exit_code"] == 0 else f"{title} not finished (exit code {last['exit_code']})"
+
     def physio(self, step_id, text):
         """What was sent to the Physio Recorder."""
         self.event("PHYSIO", step_id, text)
@@ -938,8 +1036,9 @@ class Session:
         for s in self.steps:
             first = s["attempts"][0]["started"][11:16] if s["attempts"] else ""
             ends = [a["ended"] for a in s["attempts"] if a["ended"]]
+            notes = s["notes"] + [n for n in [self.after_summary(s["id"])] if n]
             rows.append((s["title"], s["status"], len(s["attempts"]), first, ends[-1][11:16] if ends else "",
-                         "; ".join(s["notes"])))
+                         "; ".join(notes)))
         return rows
 
     def to_dict(self):
@@ -952,22 +1051,62 @@ class Session:
                 "devices": self.devices, "run_order": self.run_order(), "steps": self.steps, "events": self.events}
 
 
-def primary_action(step, state, proc=None):
+def primary_action(step, state, proc=None, after=None):
     """The step screen's one primary (coloured) button: "start", "done" or None. A checklist step: Done until
     it is done. A task: Start until it has started (and again after a problem). Once started, Done when nothing
     is left to wait for: the program ended with exit code 0, a launcher has started the task, or there is no
     program to watch (opened by hand, a web page, a recording only). None while the program runs or after it
-    failed (the red line says what to do). proc: the launched program of the latest attempt, or None."""
+    failed (the red line says what to do). proc: the launched program of the latest attempt, or None.
+    after: after_phase of the step's after-program; once done, Done opens it again if it has failed."""
     status = state["status"]
     if step["kind"] == "info":
         return "done" if status != DONE else None
     if status in (NOT_STARTED, PROBLEM):
         return "start"
+    if status == DONE and after == "failed":
+        return "done"
     if status != STARTED:
         return None
     if proc is None:
         return "done"
     return "done" if proc["code"] == 0 else None
+
+
+def after_phase(p):
+    """The state of a step's after-program (post-task ratings) from its entry in App.afters: None (not opened),
+    "running", "ok" (exit code 0) or "failed" (another exit code, or it could not be opened)."""
+    if p is None:
+        return None
+    if p.get("error"):
+        return "failed"
+    if p["code"] is None:
+        return "running"
+    return "ok" if p["code"] == 0 else "failed"
+
+
+def after_text(p, title):
+    """(text, colour) for the step screen once Done has opened the after-program."""
+    again = AFTER_AGAIN.format(title=title)
+    if p.get("error"):
+        return (f"{title} could not be opened: {p['error']} Press {again} once it is fixed, or Next to go on "
+                "without them.", RED)
+    if p["code"] is None:
+        return (f"{title} running… (opened at {p['started']:%H:%M}). The next step opens when they close.",
+                AMBER)
+    if p["code"] == 0:
+        return f"{title} finished at {p['ended']:%H:%M}.", GREEN
+    return (f"{title} did NOT finish (exit code {p['code']}, at {p['ended']:%H:%M}): quit early, or an error. "
+            f"Press {again}, or Next to go on without them.", RED)
+
+
+def after_note(step, demo=False):
+    """The step screen's line before Done: what Done opens (None for a step without an after-program)."""
+    after = step.get("after")
+    if not after:
+        return None
+    text = (f"Done then opens the {after['title']} for the participant; the next step opens when they close."
+            + (f" The Physio Recorder records them as {after['physio']['recording']}." if after["physio"] else ""))
+    return "Real session: " + text if demo else text
 
 
 CONTROL_TEXT = {   # behind More... on a physio step
@@ -1016,9 +1155,13 @@ def recorder_pill(status, fresh, session_id, seq, link_error=None):
     return "Recorder: has the values", "ok", text
 
 
-def demo_pill(step, status=None, running=False):
+def demo_pill(step, status=None, running=False, after_running=False):
     """(pill text, level) in demo mode: what the real recorder would show. Recording while a physio step's task
-    runs (or from Start to Done for a recording started here), else holding the values."""
+    runs (or from Start to Done for a recording started here) or while its after-program with physio runs,
+    else holding the values."""
+    after = (step or {}).get("after") or {}
+    if after_running and after.get("physio"):
+        return f"Recorder (demo): recording {after['physio']['recording']}", "ok"
     physio = (step or {}).get("physio")
     if physio and status == STARTED and (running or physio["control"] in ("start", "start_stop")):
         return f"Recorder (demo): recording {physio['recording']}", "ok"
@@ -1083,6 +1226,17 @@ def check_cli(name):
                 bad += 1
         for line in variant_lines(step):
             print(line)
+        after = step["after"]
+        if after:   # the program Done opens (post-task ratings): checked like a launch
+            launch = after_launch(after)
+            problem = launch_problem(launch)
+            target = " ".join(launch["command"]) + (f"  (in {launch['cwd']})" if launch.get("cwd") else "")
+            if after["physio"]:
+                target += f"  [Physio Recorder: {after['physio']['recording']}, {after['physio']['control']}]"
+            print(f"  {'TODO' if problem else 'ok  '}  {step['id']} (after Done): {target}")
+            if problem:
+                print(f"        {problem}")
+                bad += 1
     if pending:
         print(f"WARN: {len(pending)} step(s) pending in the protocol, not a failure (launch not known yet; the RA "
               f"opens them by hand or skips them): {', '.join(pending)}")
@@ -1142,6 +1296,8 @@ class App:
         self.list_canvas = None    # the step list's scrolling area
         self.link = None           # handoff.RunnerLink: values for the Physio Recorder (protocols with physio)
         self.procs = {}            # step id -> {"proc", "attempt", "returns", "code", "started", "ended"}
+        self.afters = {}           # step id -> its after-program (post-task ratings) opened by Done: {"proc",
+        #                            "attempt", "code", "started", "ended", "error"[, "run"]}
         self.open_runs = {}        # step id -> run id of a recording the runner started and stops at Done
         self.proto_cache = {}      # protocol name -> loaded protocol (start screen preview), or None
         self.proc_line = self.physio_line = None
@@ -1209,13 +1365,14 @@ class App:
             return None
         if self.args.demo:   # simulated: nothing is sent in demo mode
             step = status = None
-            running = False
+            running = after_running = False
             if self.on_step_screen():
                 step = self.protocol["steps"][self.index]
                 status = self.session.step(step["id"])["status"]
                 proc = self.current_proc(step["id"])
                 running = proc is not None and proc["code"] is None
-            return demo_pill(step, status, running) + ("",)
+                after_running = after_phase(self.current_after(step["id"])) == "running"
+            return demo_pill(step, status, running, after_running) + ("",)
         if self.link is None:
             return None
         status, fresh = handoff.recorder_status()
@@ -1607,6 +1764,9 @@ class App:
         added = args_note(step_args(step, self.mode, self.session.who["session"]), demo=self.args.demo)
         if added:
             self.label(main, added, SMALL, fg=GREY, wrap=wrap)
+        then = after_note(step, demo=self.args.demo)
+        if then:
+            self.label(main, then, SMALL, fg=GREY, wrap=wrap)
         tk.Frame(main, height=6).pack(fill="x")
         self.physio_line = self.status_line(main, SMALL, wrap)
         self.proc_line = self.status_line(main, BOLD, wrap)
@@ -1648,6 +1808,13 @@ class App:
         attempts = self.session.step(step_id)["attempts"]
         p = self.procs.get(step_id)
         return p if p and attempts and attempts[-1]["n"] == p["attempt"] else None
+
+    def current_after(self, step_id):
+        """This step's after-program (post-task ratings) opened by its latest Done, or None. Start again (a
+        repeat of the task) makes an earlier one no longer current."""
+        p = self.afters.get(step_id)
+        attempts = self.session.step(step_id)["attempts"]
+        return p if p and attempts and p["task_attempt"] == attempts[-1]["n"] else None
 
     def on_step_screen(self):
         return self.proc_line is not None and self.proc_line.winfo_exists()
@@ -1694,15 +1861,18 @@ class App:
         attempts = state["attempts"]
         status = state["status"]
         proc = self.current_proc(step["id"])
-        primary = primary_action(step, state, proc)
+        after_p = self.current_after(step["id"]) if status == DONE else None
+        phase = after_phase(after_p)
+        primary = primary_action(step, state, proc, phase)
         self.primary = {"start": self.btn_start, "done": self.btn_done}.get(primary)
         if info:
             done_ok, problem_ok = ticked and status != DONE, True
         else:
-            done_ok, problem_ok = bool(attempts) and status != DONE, bool(attempts)
-        self.set_button(self.btn_start, enabled=ticked, primary=primary == "start",
+            done_ok, problem_ok = (bool(attempts) and status != DONE) or phase == "failed", bool(attempts)
+        self.set_button(self.btn_start, enabled=ticked and phase != "running", primary=primary == "start",
                         text="Start again" if attempts else "Start")
-        self.set_button(self.btn_done, enabled=done_ok, primary=primary == "done")
+        self.set_button(self.btn_done, enabled=done_ok, primary=primary == "done",
+                        text=AFTER_AGAIN.format(title=step["after"]["title"]) if phase == "failed" else "Done")
         self.set_button(self.btn_problem, enabled=problem_ok)
         self.set_button(self.btn_next, enabled=status in FINISHED)
         self.set_button(self.btn_back, enabled=self.index > 0)
@@ -1722,6 +1892,9 @@ class App:
             text, fg = f"Done at {last['ended'][11:16] if last and last['ended'] else '?'}.", GREEN
             if step["time_zero"] and self.session.time_zero:
                 text += f" Time zero: {self.session.time_zero:%H:%M}. The step list now shows each step's time."
+            if after_p is not None:   # the post-task ratings Done opened: their state, in their colour
+                more, fg = after_text(after_p, step["after"]["title"])
+                text += " " + more
         elif status == PROBLEM:
             text, fg = (f"Problem noted: {state['notes'][-1]}\n"
                         + ("Press Done once it is sorted, or Next to go on." if info else
@@ -1747,46 +1920,57 @@ class App:
         self.root.after(TICK_MS, self.tick)
 
     def poll_procs(self):
-        """A launched program that has exited: log its exit code; a non-zero one is shown at once. Physio
-        "while_running": start the recording RUN_DELAY_S after the launch (never if the program has exited
-        by then), stop it RUN_MARGIN_S after the exit."""
+        """A launched program (a step's task, or its after-program opened by Done) that has exited: log its exit
+        code; a non-zero one is shown at once. Physio "while_running": start the recording RUN_DELAY_S after
+        the launch (never if the program has exited by then), stop it RUN_MARGIN_S after the exit."""
         from tkinter import messagebox
         failed, exited = [], []
-        for sid, p in list(self.procs.items()):
-            run = p.get("run")
-            if p["code"] is None:
-                code = p["proc"].poll()
-                if code is not None:
-                    p["code"], p["ended"] = code, clock()
-                    if run:
-                        run["stop_at"] = p["ended"] + datetime.timedelta(seconds=RUN_MARGIN_S)
-                        if run["state"] == "waiting":   # exited before the recording started (refused): none
-                            run["state"] = "dropped"
-                    self.session.exited(sid, p["attempt"], code, p["returns"])
-                    exited.append((sid, p))
-                    if code != 0:
-                        failed.append((sid, p))
-            now = clock()
-            if run and run["state"] == "waiting" and (run["looked"] if run.get("stream") else now >= run["at"]):
-                if run.get("stream") and not run["found"]:
-                    self.session.physio(sid, f"WARNING: the {run['stream']} stream was not online within "
-                                             f"{STREAM_WAIT_S} s ({run.get('error') or 'not found'}): recording "
-                                             f"started anyway; its markers may be missing from the recording")
-                self.start_physio_run(sid, run["id"])
-                run["state"] = "started"
-            if run and run["state"] == "started" and p["code"] is not None and now >= run["stop_at"]:
-                self.stop_open_runs(sid)
-                run["state"] = "stopped"
-        for sid, p in exited:
-            self.proc_exited(sid, p)
+        for after, table in ((False, self.procs), (True, self.afters)):
+            for sid, p in list(table.items()):
+                if p.get("proc") is None:   # an after-program that could not be opened: nothing to watch
+                    continue
+                run = p.get("run")
+                if p["code"] is None:
+                    code = p["proc"].poll()
+                    if code is not None:
+                        p["code"], p["ended"] = code, clock()
+                        if run:
+                            run["stop_at"] = p["ended"] + datetime.timedelta(seconds=RUN_MARGIN_S)
+                            if run["state"] == "waiting":   # exited before the recording started (refused): none
+                                run["state"] = "dropped"
+                        if after:
+                            self.session.after_exited(sid, p["attempt"], code)
+                        else:
+                            self.session.exited(sid, p["attempt"], code, p["returns"])
+                        exited.append((sid, p, after))
+                        if code != 0:
+                            failed.append((sid, p, after))
+                now = clock()
+                if run and run["state"] == "waiting" and (run["looked"] if run.get("stream") else now >= run["at"]):
+                    if run.get("stream") and not run["found"]:
+                        self.session.physio(sid, f"WARNING: the {run['stream']} stream was not online within "
+                                                 f"{STREAM_WAIT_S} s ({run.get('error') or 'not found'}): recording "
+                                                 f"started anyway; its markers may be missing from the recording")
+                    self.start_physio_run(sid, run["id"], after=after)
+                    run["state"] = "started"
+                if run and run["state"] == "started" and p["code"] is not None and now >= run["stop_at"]:
+                    self.stop_open_runs(sid + AFTER_RUN if after else sid)
+                    run["state"] = "stopped"
+        for sid, p, after in exited:
+            (self.after_exited if after else self.proc_exited)(sid, p)
         if failed:
             self.update_live_lines()
-        for sid, p in failed:
+        for sid, p, after in failed:
             self.root.bell()
-            title = next(s["title"] for s in self.protocol["steps"] if s["id"] == sid)
-            messagebox.showerror(f"{title}: did not start or ended with an error",
-                                 proc_text(p)[0] + "\n\nPress Problem... on that step to note what happened.",
-                                 parent=self.root)
+            spec = next(s for s in self.protocol["steps"] if s["id"] == sid)
+            if after:
+                title = spec["after"]["title"]
+                messagebox.showerror(f"{spec['title']}: {title} did not finish", after_text(p, title)[0],
+                                     parent=self.root)
+            else:
+                messagebox.showerror(f"{spec['title']}: did not start or ended with an error",
+                                     proc_text(p)[0] + "\n\nPress Problem... on that step to note what happened.",
+                                     parent=self.root)
 
     def proc_exited(self, sid, p):
         """A launched program has ended: refresh the step on screen. Exit code 0 of the task program itself (not
@@ -1797,6 +1981,18 @@ class App:
         self.update_step_buttons()
         if p["code"] == 0 and p["returns"] == "end":
             self.focus_primary()
+
+    def after_exited(self, sid, p):
+        """A step's after-program (post-task ratings) has closed. Exit code 0 while that step is on screen and
+        still done: the next step opens, as Done would have done. Otherwise the step stays (a failure shows in
+        red, and Done opens the program again); a step the RA has left is not brought back."""
+        here = self.on_step_screen() and self.protocol["steps"][self.index]["id"] == sid
+        if not here:
+            return
+        if p["code"] == 0 and self.session.step(sid)["status"] == DONE and self.current_after(sid) is p:
+            self.advance()
+        else:
+            self.update_step_buttons()
 
     def update_live_lines(self):
         if self.session is None or self.proc_line is None or not self.proc_line.winfo_exists():
@@ -1919,21 +2115,25 @@ class App:
         self.session.goto(steps[self.index]["id"], steps[index]["id"])
         self.show_step(index)
 
-    def start_physio_run(self, sid, run_id):
+    def start_physio_run(self, sid, run_id, after=False):
+        """Ask the Physio Recorder to start the step's recording (after: its after-program's recording)."""
         step = next(s for s in self.protocol["steps"] if s["id"] == sid)
-        physio = step["physio"]
-        self.link.start_run(run_id, sid, step["title"], physio["recording"])
+        physio = step["after"]["physio"] if after else step["physio"]
+        title = f"{step['title']}: {step['after']['title']}" if after else step["title"]
+        self.link.start_run(run_id, sid, title, physio["recording"])
         if physio["control"] != "start":   # the runner stops it (Done, or the program's exit)
-            self.open_runs[sid] = run_id
+            self.open_runs[sid + AFTER_RUN if after else sid] = run_id
         self.session.physio(sid, f"asked the Physio Recorder to start {physio['recording']} (run {run_id})")
 
     def stop_open_runs(self, step_id=None):
-        """Recordings the runner started and stops (web tasks): stop this step's (or every) open one."""
-        for sid, run_id in list(self.open_runs.items()):
-            if step_id is None or sid == step_id:
+        """Recordings the runner started and stops (web tasks, programs while they run): stop this one (a step
+        id, or "<step id>:after" for its after-program's recording) or every open one."""
+        for key, run_id in list(self.open_runs.items()):
+            if step_id is None or key == step_id:
                 self.link.stop_run(run_id)
-                self.session.physio(sid, f"asked the Physio Recorder to stop the recording {run_id}")
-                del self.open_runs[sid]
+                self.session.physio(key.split(AFTER_RUN)[0], f"asked the Physio Recorder to stop the recording "
+                                                             f"{run_id}")
+                del self.open_runs[key]
 
     def step_start(self):
         from tkinter import messagebox
@@ -1986,13 +2186,54 @@ class App:
         self.body.focus_set()   # off Start: a stray Enter / Space while the task runs presses nothing
 
     def step_done(self):
+        """Done: the step is finished. A step with an after-program (post-task ratings) then opens it and stays
+        on screen; the next step opens when it closes with exit code 0 (after_exited). Once it has failed, Done
+        (shown as "<title> again") opens it again, without marking the task done a second time."""
         step = self.protocol["steps"][self.index]
-        if step["kind"] == "info" and not self.session.step(step["id"])["attempts"]:
-            self.session.start(step["id"])   # a checklist step: one click, logged as START + DONE
-        self.session.done(step["id"])
+        sid = step["id"]
+        phase = after_phase(self.current_after(sid)) if self.session.step(sid)["status"] == DONE else None
+        if phase == "running":   # the ratings are on screen: nothing to do until they close
+            return
+        if phase == "failed":
+            self.start_after(step)
+            return
+        if step["kind"] == "info" and not self.session.step(sid)["attempts"]:
+            self.session.start(sid)   # a checklist step: one click, logged as START + DONE
+        self.session.done(sid)
         if self.link:
-            self.stop_open_runs(step["id"])
+            self.stop_open_runs(sid)
+        if step["after"]:
+            self.start_after(step)
+            return
         self.advance()
+
+    def start_after(self, step):
+        """Open the step's after-program with the session's values (a numbered attempt in the log). Its physio
+        recording, if any, starts like a "while_running" one (poll_procs) and stops after the program exits."""
+        sid, after = step["id"], step["after"]
+        n = self.session.after_start(sid)
+        now = clock()
+        entry = {"proc": None, "attempt": n, "task_attempt": self.session.step(sid)["attempts"][-1]["n"],
+                 "code": None, "started": now, "ended": None, "error": None}
+        self.afters[sid] = entry
+        try:
+            entry["proc"] = start_launch(after_launch(after), self.values())
+        except OSError as e:
+            entry.update(error=str(e), ended=now)
+            self.session.after_launch_failed(sid, n, str(e))
+            self.update_step_buttons()
+            self.error(f"{after['title']} could not be opened", after_text(entry, after["title"])[0])
+            return
+        if self.link and after["physio"]:
+            self.stop_open_runs()   # nothing else may still be recording (the recorder starts it once free)
+            run = {"id": f"{sid}-after-{n}", "state": "waiting", "stream": after["physio"]["wait_for_stream"],
+                   "looked": False, "found": None, "at": now + datetime.timedelta(seconds=RUN_DELAY_S),
+                   "stop_at": None}
+            entry["run"] = run
+            if run["stream"]:
+                threading.Thread(target=look_for_stream, args=(run,), daemon=True).start()
+        self.update_step_buttons()
+        self.body.focus_set()   # off Done: a stray Enter / Space while the ratings run presses nothing
 
     def step_problem(self):
         note = self.ask_line("Problem", "What went wrong? (one line, goes into the session log)")

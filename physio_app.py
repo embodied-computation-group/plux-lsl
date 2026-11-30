@@ -70,6 +70,9 @@ PRESETS = {
     "PVT 1": {"task": "pvt1", "minutes": None, "markers": None, "flow": False},
     "PVT 2": {"task": "pvt2", "minutes": None, "markers": None, "flow": False},
     "PVT 3": {"task": "pvt3", "minutes": None, "markers": None, "flow": False},
+    # vas_ratings.py --set post-task, opened by the Session Runner after HRD / after RRST
+    "Post-task ratings HRD": {"task": "posttaskhrd", "minutes": None, "markers": None, "flow": False},
+    "Post-task ratings RRST": {"task": "posttaskrrst", "minutes": None, "markers": None, "flow": False},
 }
 LEAD_IN_S = 3        # recorder warm-up before the participant screen appears
 LOST_S = 10          # no data for this long during a window = connection lost

@@ -41,7 +41,8 @@ def test_every_task_preset_has_an_end_prefix_and_rest_presets_none():
     ends = {name: p.get("end") for name, p in physio_app.PRESETS.items()}
     assert ends == {"Rest - baseline": None, "Rest - peak": None, "RRST": "session_end",
                     "Effort task (dynamometer)": "task_end", "HRD": "HRD_end",
-                    "Rest + VAS": None, "PVT 1": None, "PVT 2": None, "PVT 3": None}   # started and stopped by the Session Runner
+                    "Rest + VAS": None, "PVT 1": None, "PVT 2": None, "PVT 3": None,
+                    "Post-task ratings HRD": None, "Post-task ratings RRST": None}   # started and stopped by the Session Runner
 
 
 def test_stops_after_the_grace_following_the_end_marker():

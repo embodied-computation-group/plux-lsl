@@ -249,3 +249,13 @@ def test_write_json_does_not_retry_other_errors(tmp_path, monkeypatch):
     except FileNotFoundError:
         pass
     assert len(calls) == 1
+
+
+def test_post_task_ratings_have_one_recording_type_per_task():
+    """After HRD and after RRST: two names, so the two recordings of a session get their own files (no _run-2
+    "already recorded" warning) and the file says which task they followed."""
+    for task, label in (("HRD", "posttaskhrd"), ("RRST", "posttaskrrst")):
+        name = f"Post-task ratings {task}"
+        assert handoff.RECORDINGS[name] == "untimed"
+        assert physio_app.PRESETS[name] == {"task": label, "minutes": None, "markers": None, "flow": False}
+        assert handoff.CONTROLS["while_running"] == "untimed"
