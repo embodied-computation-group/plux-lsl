@@ -54,12 +54,25 @@ PHYSIO_TITLE = "Physio Recorder"   # physio_app.py's window title
 NOT_STARTED, STARTED, DONE, PROBLEM, SKIPPED = "not started", "started", "done", "problem", "skipped"
 FINISHED = (DONE, PROBLEM, SKIPPED)   # the RA has dealt with the step (Next step is allowed)
 STEP_KEYS = {"id", "title", "instructions", "more", "prompts", "launch", "type_into_task", "kind", "at", "time_zero",
-             "physio"}
+             "physio", "variants", "tutorial"}
 INSTRUCTIONS_MAX = 200   # characters: about two short lines on a 1366x768 screen; longer text goes into "more"
 TOP_KEYS = {"name", "order_status", "log_dir", "devices", "participant_digits_only", "steps", "language",
             "counterbalance"}
 LAUNCH_KEYS = {"open", "command", "cwd", "pending", "returns"}
 RETURNS = ("end", "started")   # the launched program exits when the task ends / once it has started the task
+
+# Run modes, picked on the start screen. "test": participant 9999, session 901-999 (the next free one on this
+# laptop), each step's "test" variant (a short version). "tutorial_only": session 0 (training day), only the
+# steps with a "tutorial_only" variant. "real": the session as it is, with each step's tutorial level.
+MODES = ("real", "test", "tutorial_only")
+MODE_LABELS = {"real": "Real session", "test": "Short test", "tutorial_only": "Tutorials only"}
+MODE_TAGS = {"test": "TEST RUN", "tutorial_only": "TUTORIALS ONLY"}   # shown at the top of every screen
+TEST_PARTICIPANT = "9999"
+TUTORIAL_SESSION = "0"
+TEST_SESSION_RE = re.compile(r"9(0[1-9]|[1-9][0-9])")   # 901-999
+TUTORIAL_LEVELS = ("full", "reminder", "off")
+VARIANT_KEYS = ("test", "tutorial_only") + tuple(f"tutorial_{level}" for level in TUTORIAL_LEVELS)
+NO_SHORT_VERSION = "No short version: runs full length."
 
 
 class ProtocolError(Exception):
@@ -134,6 +147,59 @@ def _check_launch(launch, where, problems):
                             "\"task.py\"]")
     if "cwd" in launch and not isinstance(launch["cwd"], str):
         problems.append(f"{where}: launch \"cwd\" must be a folder path")
+
+
+def _check_variants(step, where, problems):
+    """(variants, tutorial) of a step, cleaned: {variant: [args]} and {"default": level, "<session>": level} or
+    None. Problems are added to the list."""
+    variants, tutorial = step.get("variants", {}), step.get("tutorial")
+    command = isinstance(step.get("launch"), dict) and "command" in step["launch"]
+    if not isinstance(variants, dict):
+        problems.append(f"{where}: \"variants\" must be an object {{\"test\": [args], \"tutorial_only\": [args], ...}}")
+        variants = {}
+    clean = {}
+    for key, args in variants.items():
+        if key not in VARIANT_KEYS:
+            problems.append(f"{where}: unknown variant {key!r} (use " + ", ".join(VARIANT_KEYS) + ")")
+        elif not (isinstance(args, list) and all(isinstance(a, str) and a for a in args)):
+            problems.append(f"{where}: variant \"{key}\" must be a list of texts, e.g. [\"--test-trials\", \"5\"] "
+                            "(or [] for nothing)")
+        elif any(re.search(r"\{\w*\}", a) for a in args):
+            problems.append(f"{where}: variant \"{key}\" is added as written, after the {{tokens}} of the command are "
+                            "filled in: no {participant} etc. in it")
+        else:
+            clean[key] = list(args)
+    if variants and not command:
+        problems.append(f"{where}: \"variants\" work only with a \"command\" launch (they are added to its arguments)")
+    if tutorial is None:
+        return clean, None
+    if not command:
+        problems.append(f"{where}: \"tutorial\" works only with a \"command\" launch (it picks a variant)")
+    levels = " / ".join(f'"{level}"' for level in TUTORIAL_LEVELS)
+    if isinstance(tutorial, str):
+        tutorial = {"default": tutorial}
+        if tutorial["default"] not in TUTORIAL_LEVELS:
+            problems.append(f"{where}: \"tutorial\" must be {levels}, or by session: "
+                            "{\"1\": \"full\", \"default\": \"reminder\"}")
+            return clean, None
+        return clean, tutorial
+    if not isinstance(tutorial, dict):
+        problems.append(f"{where}: \"tutorial\" must be {levels}, or by session: "
+                        "{\"1\": \"full\", \"default\": \"reminder\"}")
+        return clean, None
+    ok = True
+    for key, level in tutorial.items():
+        if key != "default" and not re.fullmatch(r"[1-9][0-9]?", str(key)):
+            problems.append(f"{where}: \"tutorial\" key {key!r} must be a session number (1, 2, ...; not 01) or "
+                            "\"default\"")
+            ok = False
+        if level not in TUTORIAL_LEVELS:
+            problems.append(f"{where}: \"tutorial\" level {level!r} must be {levels}")
+            ok = False
+    if "default" not in tutorial:
+        problems.append(f"{where}: \"tutorial\" needs a \"default\" (the level of every other session)")
+        ok = False
+    return clean, (dict(tutorial) if ok else None)
 
 
 def validate_protocol(raw, root=ROOT):
@@ -230,10 +296,11 @@ def validate_protocol(raw, root=ROOT):
                                     "recording runs while that program runs)")
         if kind == "info" and (step.get("launch") is not None or physio is not None):
             problems.append(f"{where}: a \"kind\": \"info\" step opens nothing (launch null, no physio)")
+        variants, tutorial = _check_variants(step, where, problems)
         clean_steps.append({"id": sid, "title": step.get("title"), "instructions": step.get("instructions"),
                             "more": more.strip(), "prompts": prompts, "launch": step.get("launch"), "type_into_task": typed,
                             "kind": kind, "at": at.strip() if at else None, "time_zero": time_zero,
-                            "physio": physio})
+                            "physio": physio, "variants": variants, "tutorial": tutorial})
     if sum(s["time_zero"] for s in clean_steps) > 1:
         problems.append("only one step can have \"time_zero\": true")
     language = raw.get("language", DEFAULT_LANGUAGE)
@@ -310,16 +377,19 @@ def is_url(value):
     return bool(re.match(r"https?://", str(value).strip(), re.IGNORECASE))
 
 
-def filled_launch(launch, values):
+def filled_launch(launch, values, extra=()):
     """The launch with every {token} replaced: in each command argument, the folder, and an "open" path or
-    web address (URL-encoded there)."""
+    web address (URL-encoded there). extra: arguments added after the command's own, as they are (a step's
+    variant for this mode, from launch_args)."""
     if launch is None:
         return None
     out = dict(launch)
+    if extra and "command" not in out:
+        raise ValueError("extra arguments need a \"command\" launch")
     if "open" in out:
         out["open"] = fill(out["open"], values, quote=is_url(out["open"]))
     if "command" in out:
-        out["command"] = [fill(c, values) for c in out["command"]]
+        out["command"] = [fill(c, values) for c in out["command"]] + list(extra)
     if out.get("cwd"):
         out["cwd"] = fill(out["cwd"], values)
     return out
@@ -394,21 +464,130 @@ def elapsed_text(since, now):
 
 # ---------------------------------------------------------------- start screen input
 
-def validate_start(initials, participant, session, digits_only=False):
+def validate_start(initials, participant, session, digits_only=False, mode="real"):
     """(values, problems): the start screen's three fields, cleaned, and what is wrong with them.
     digits_only: the protocol's participant_digits_only. Then the participant must be exactly 4 digits
-    (0001-9999): RRST names its files RRST_%04d, so "1" and "0001" would not match the other tasks' files."""
+    (0001-9999): RRST names its files RRST_%04d, so "1" and "0001" would not match the other tasks' files.
+    mode: "real" (session 1-99), "test" (participant 9999, session 901-999) or "tutorial_only" (session 0)."""
+    if mode not in MODES:
+        raise ValueError(f"unknown mode {mode!r}")
     initials, participant, session = (str(x or "").strip() for x in (initials, participant, session))
     problems = []
     if not re.fullmatch(r"[A-Za-z]{2,4}", initials):
         problems.append("RA initials: 2 to 4 letters, e.g. JD")
-    if digits_only and not (re.fullmatch(r"[0-9]{4}", participant) and participant != "0000"):
+    if mode == "test" and participant != TEST_PARTICIPANT:
+        problems.append(f"Participant: {TEST_PARTICIPANT} in a short test")
+    elif digits_only and not (re.fullmatch(r"[0-9]{4}", participant) and participant != "0000"):
         problems.append("Participant: exactly 4 digits, e.g. 0007")
     elif not re.fullmatch(r"[A-Za-z0-9]{1,20}", participant):
         problems.append("Participant ID: letters and digits only (no spaces, dashes or underscores), e.g. 0123")
-    if not re.fullmatch(r"[1-9][0-9]?", session):
+    if mode == "test":
+        if not TEST_SESSION_RE.fullmatch(session):
+            problems.append("Session: 901 to 999 in a short test (filled in by itself)")
+    elif mode == "tutorial_only":
+        if session != TUTORIAL_SESSION:
+            problems.append(f"Session: {TUTORIAL_SESSION} (training day) in tutorials only")
+    elif not re.fullmatch(r"[1-9][0-9]?", session):
         problems.append("Session: a number from 1 to 99 (type 1, not 01)")
     return {"initials": initials.upper(), "participant": participant, "session": session}, problems
+
+
+def next_test_session(log_dir):
+    """The session number for the next short test on this laptop: 900 + 1 + the highest test session in the
+    Session Runner's logs (sub-9999_ses-9NN; demo runs count too, so a number is never used twice), "901"
+    when there is none (or no log folder). None when 901-999 are all used."""
+    pattern = re.compile(rf"session-runner_sub-{TEST_PARTICIPANT}_ses-({TEST_SESSION_RE.pattern})_")
+    used = [0]
+    try:
+        for path in Path(log_dir).iterdir():
+            m = pattern.match(path.name)
+            if m:
+                used.append(int(m.group(1)) - 900)
+    except OSError:   # no log folder yet (or not a folder): no test session so far
+        pass
+    n = max(used) + 1
+    return str(900 + n) if n <= 99 else None
+
+
+TEST_SESSIONS_USED_UP = ("Short test: the test sessions 901-999 are all used on this laptop. Tell the researcher "
+                         "(old test logs can be moved out of the log folder).")
+
+
+def mode_fields(mode, log_dir):
+    """{"participant": value or None, "session": value or None}: the start screen fields this mode fills in
+    (and locks); None = the RA types it. Raises ValueError when the test sessions are used up."""
+    if mode == "test":
+        session = next_test_session(log_dir)
+        if session is None:
+            raise ValueError(TEST_SESSIONS_USED_UP)
+        return {"participant": TEST_PARTICIPANT, "session": session}
+    if mode == "tutorial_only":
+        return {"participant": None, "session": TUTORIAL_SESSION}
+    return {"participant": None, "session": None}
+
+
+def steps_for_mode(protocol, mode):
+    """The protocol for a session in this mode. Tutorials only: just the steps with a "tutorial_only"
+    variant (every other step, checklists included, is left out). Other modes: the protocol as it is.
+    Raises ValueError (a message for the RA) when tutorials only would leave no step."""
+    if mode != "tutorial_only":
+        return protocol
+    steps = [s for s in protocol["steps"] if "tutorial_only" in (s.get("variants") or {})]
+    if not steps:
+        raise ValueError(f"{protocol['name']} has no tutorial steps: pick another protocol or mode")
+    return dict(protocol, steps=steps)
+
+
+def session_plan(protocol, fields, mode="real", choice=None):
+    """(protocol for this session, who, order line for the confirmation) from the start screen's fields
+    (initials, participant, session) in this mode: checked, counterbalanced, then the mode's steps. Raises
+    ValueError with what to fix."""
+    who, problems = validate_start(*fields, digits_only=protocol["participant_digits_only"], mode=mode)
+    if problems:
+        raise ValueError("\n".join(problems))
+    order_line = ""
+    if protocol["counterbalance"]:
+        order, reason = counterbalance_order(protocol["counterbalance"], who, choice)
+        protocol = apply_counterbalance(protocol, order, reason)
+        order_line = f"\nOrder: {order_text(protocol, order)} ({reason})"
+    return steps_for_mode(protocol, mode), who, order_line
+
+
+def tutorial_level(step, session):
+    """The step's tutorial level ("full", "reminder", "off") in this session, or None (no "tutorial")."""
+    tutorial = step.get("tutorial")
+    if not tutorial:
+        return None
+    return tutorial.get(str(session), tutorial["default"])
+
+
+def step_args(step, mode, session):
+    """The arguments added to the step's command in this mode: the "test" / "tutorial_only" variant, or in a
+    real session the variant of the step's tutorial level ("tutorial_<level>"). No such variant: nothing."""
+    variants = step.get("variants") or {}
+    if mode == "real":
+        level = tutorial_level(step, session)
+        return list(variants.get(f"tutorial_{level}", [])) if level else []
+    return list(variants.get(mode, []))
+
+
+def launch_args(step, mode, session, demo=False):
+    """What Start adds to the launch: step_args, or nothing in demo mode (Notepad gets no task arguments)."""
+    return [] if demo else step_args(step, mode, session)
+
+
+def mode_note(step, mode):
+    """The step screen's line for a task with no short version in a short test, else None."""
+    if mode == "test" and step["kind"] == "task" and "test" not in (step.get("variants") or {}):
+        return NO_SHORT_VERSION
+    return None
+
+
+def args_note(args, demo=False):
+    """A small line on the step screen: what Start adds to the command (None when nothing)."""
+    if not args:
+        return None
+    return ("Real session adds to the command: " if demo else "Added to the command: ") + " ".join(args)
 
 
 # ---------------------------------------------------------------- launching
@@ -474,15 +653,14 @@ def launch_problem(launch):
     return None
 
 
-def start_launch(launch, values=None):
+def start_launch(launch, values=None, extra=()):
     """Open the launch target without waiting for it, with {participant} etc. replaced by values (a dict
-    from token_values; None: as written). Returns the Popen of a "command" launch (None for "open").
-    Raises OSError (message for the RA) on failure."""
+    from token_values; None: as written) and the extra arguments added (launch_args). Returns the Popen of a
+    "command" launch (None for "open"). Raises OSError (message for the RA) on failure."""
     problem = launch_problem(launch)
     if problem:
         raise OSError(problem)
-    if values is not None:
-        launch = filled_launch(launch, values)
+    launch = filled_launch(launch, values if values is not None else {}, extra)
     if "open" in launch:
         if is_url(launch["open"]):
             os.startfile(launch["open"].strip())   # the default browser
@@ -578,8 +756,8 @@ class Session:
     """What happened in one session. Every change is appended to the text log and the JSON is rewritten,
     so a crash loses nothing. A failing log write never stops the session: log_error says why."""
 
-    def __init__(self, protocol, who, demo=False, now=clock):
-        self.protocol, self.who, self.demo, self.now = protocol, dict(who), demo, now
+    def __init__(self, protocol, who, demo=False, now=clock, mode="real"):
+        self.protocol, self.who, self.demo, self.now, self.mode = protocol, dict(who), demo, now, mode
         self.started = now()
         self.ended, self.end_reason = None, None
         self.devices = None
@@ -592,7 +770,8 @@ class Session:
                                                   self.started, demo)
         self.event("SESSION", None, f"protocol {protocol['name']} ({Path(protocol.get('file', '?')).name}); "
                    f"RA {who['initials']}, "
-                   f"participant {who['participant']}, session {who['session']}" + ("; DEMO MODE" if demo else ""))
+                   f"participant {who['participant']}, session {who['session']}; mode {mode}"
+                   + (f" ({MODE_TAGS[mode]})" if mode in MODE_TAGS else "") + ("; DEMO MODE" if demo else ""))
         cb = protocol.get("counterbalance_result")
         if cb:
             self.event("ORDER", None, f"counterbalanced ({cb['rule']}): {' then '.join(cb['order'])} "
@@ -677,15 +856,17 @@ class Session:
         else:
             self.event("DEVICES", None, text)
 
-    def start(self, step_id, by_hand=False):
-        """by_hand: the launch failed and the RA opened the task from its desktop shortcut."""
+    def start(self, step_id, by_hand=False, extra_args=None):
+        """by_hand: the launch failed and the RA opened the task from its desktop shortcut. extra_args: what
+        this mode added to the launched command (None: nothing was launched from here)."""
         s = self.step(step_id)
         n = len(s["attempts"]) + 1
         s["attempts"].append({"n": n, "started": self.now().isoformat(), "ended": None, "outcome": None,
-                              "opened_by_hand": by_hand})
+                              "opened_by_hand": by_hand, "extra_args": extra_args})
         s["status"] = STARTED
         self.event("REPEAT" if n > 1 else "START", step_id, f"attempt {n}" + (" (repeat)" if n > 1 else "")
-                   + (" (task opened by hand)" if by_hand else ""))
+                   + (" (task opened by hand)" if by_hand else "")
+                   + (f"; added: {' '.join(extra_args)}" if extra_args else ""))
         return n
 
     def _close_attempt(self, s, outcome):
@@ -764,7 +945,7 @@ class Session:
         return {"protocol": p["name"], "protocol_file": Path(p.get("file", "?")).name,
                 "order_status": p.get("order_status"), "counterbalance": p.get("counterbalance_result"),
                 "time_zero": self.time_zero.isoformat() if self.time_zero else None,
-                "demo": self.demo, **self.who, "started": self.started.isoformat(),
+                "demo": self.demo, "mode": self.mode, **self.who, "started": self.started.isoformat(),
                 "ended": self.ended.isoformat() if self.ended else None, "end_reason": self.end_reason,
                 "devices": self.devices, "run_order": self.run_order(), "steps": self.steps, "events": self.events}
 
@@ -844,8 +1025,30 @@ def demo_pill(step, status=None, running=False):
 
 # ---------------------------------------------------------------- command-line check (no window)
 
+def tutorial_text(tutorial):
+    """A step's "tutorial" for --check: "reminder", or "session 1 full, other sessions reminder"."""
+    by_session = [f"session {k} {v}" for k, v in tutorial.items() if k != "default"]
+    return ", ".join(by_session + [f"other sessions {tutorial['default']}"]) if by_session else tutorial["default"]
+
+
+def variant_lines(step):
+    """--check's lines under a step: its variants (what each adds), its tutorial level, and a task with no
+    short version."""
+    lines = []
+    variants = step.get("variants") or {}
+    if variants:
+        lines.append("variants: " + " | ".join(f"{k} {' '.join(variants[k])}" if variants[k] else f"{k} (nothing)"
+                                               for k in VARIANT_KEYS if k in variants))
+    if step.get("tutorial"):
+        lines.append("tutorial: " + tutorial_text(step["tutorial"]))
+    if mode_note(step, "test"):
+        lines.append("Short test: no short version, runs full length")
+    return [f"        {line}" for line in lines]
+
+
 def check_cli(name):
-    """Print what is not set up in a protocol on this PC; exit code 0 only when everything is."""
+    """Print what is not set up in a protocol on this PC, and each step's variants; exit code 0 only when
+    everything is set up."""
     try:
         protocol = load_protocol(name)
     except ProtocolError as e:
@@ -871,11 +1074,13 @@ def check_cli(name):
             print(f"  WARN  {step['id']}: {target}")
             print(f"        pending in the protocol: {launch_pending(launch)}")
             pending.append(step["id"])
-            continue
-        print(f"  {'TODO' if problem else 'ok  '}  {step['id']}: {target}")
-        if problem:
-            print(f"        {problem}")
-            bad += 1
+        else:
+            print(f"  {'TODO' if problem else 'ok  '}  {step['id']}: {target}")
+            if problem:
+                print(f"        {problem}")
+                bad += 1
+        for line in variant_lines(step):
+            print(line)
     if pending:
         print(f"WARN: {len(pending)} step(s) pending in the protocol, not a failure (launch not known yet; the RA "
               f"opens them by hand or skips them): {', '.join(pending)}")
@@ -902,6 +1107,7 @@ CURRENT_BG = "#d6e4f5"
 HEADER_BG = "#e8eef7"
 AT_FG, AT_BG = "#1a4f8f", "#dbe7f6"
 PILL_BG = {"ok": "#1a7f37", "wait": "#b26a00", "bad": "#c62828"}
+MODE_TAG_BG = "#6a1b9a"   # TEST RUN / TUTORIALS ONLY at the top: never mistaken for a real session
 LINK_FG = "#1a5fb4"
 MORE_BG = "#f1f3f6"     # the opened More... box
 MORE, LESS = "More…", "Less"
@@ -939,6 +1145,9 @@ class App:
         self.proc_line = self.physio_line = None
         self.primary = None        # the step screen's primary button (Start or Done), or None
         self.tick_error = False
+        self.mode = "real"         # the run mode picked on the start screen (MODES)
+        self.auto_filled = {}      # start screen field -> the value the mode filled in (cleared on a mode change)
+        self.default_log_dir = safe_log_dir(DEFAULT_LOG_DIR)   # test session numbers before a protocol is picked
         root.title("Session Runner" + (" (DEMO)" if args.demo else ""))
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         w, h = min(1240, int(sw * 0.92)), int(sh * 0.85)
@@ -954,6 +1163,7 @@ class App:
         if args.demo:
             tk.Label(bar, text="DEMO", font=PILL_FONT, fg="white", bg=AMBER, padx=10,
                      pady=3).pack(side="left", padx=(12, 0))
+        self.mode_tag = tk.Label(bar, font=PILL_FONT, fg="white", bg=MODE_TAG_BG, padx=10, pady=3)   # TEST RUN etc.
         self.pill = tk.Label(bar, font=PILL_FONT, fg="white", padx=12, pady=3)   # the Physio Recorder's state
         self.header = tk.Label(bar, font=HEADER_FONT, anchor="w", justify="left", padx=12, pady=9, bg=HEADER_BG,
                                wraplength=w - 420)   # the time since administration wraps, never cut off
@@ -977,6 +1187,10 @@ class App:
             self.header.config(text="Session Runner" + ("  (demo: nothing real is started)" if self.args.demo
                                                         else ""), fg="black")
             return
+        tag = MODE_TAGS.get(self.mode)
+        if tag and not self.mode_tag.winfo_ismapped():
+            self.mode_tag.config(text=tag)
+            self.mode_tag.pack(side="left", padx=(12, 0), before=self.header)
         w = self.session.who
         text = f"Participant  {w['participant']}    Session  {w['session']}    RA  {w['initials']}"
         tz = self.session.time_zero
@@ -1100,20 +1314,29 @@ class App:
         names = protocol_names()
         self.protocol_var = tk.StringVar(value=self.args.protocol or (names[0] if len(names) == 1 else ""))
         self.vars = [tk.StringVar() for _ in range(3)]
-        rows = [("Protocol", None), ("RA initials", self.vars[0]), ("Participant ID", self.vars[1]),
+        self.mode_var = tk.StringVar(value="real")
+        self.start_msg = None
+        self.entries = []
+        rows = [("Protocol", None), ("Mode", "mode"), ("RA initials", self.vars[0]), ("Participant ID", self.vars[1]),
                 ("Session number", self.vars[2])]
         for r, (text, var) in enumerate(rows):
             tk.Label(form, text=text, font=BOLD).grid(row=r, column=0, sticky="w", padx=(0, 12), pady=6)
             if var is None:
                 w = ttk.Combobox(form, textvariable=self.protocol_var, values=names, font=BIG, width=18,
                                  state="readonly")
+            elif var == "mode":   # one row of three: there is little room on a 768-pixel screen
+                w = tk.Frame(form)
+                for mode in MODES:
+                    tk.Radiobutton(w, text=MODE_LABELS[mode], variable=self.mode_var, value=mode, font=FONT,
+                                   command=self.apply_mode).pack(side="left", padx=(0, 14))
             else:
-                w = tk.Entry(form, textvariable=var, font=BIG, width=20)
+                w = tk.Entry(form, textvariable=var, font=BIG, width=20, disabledforeground="#333333")
+                self.entries.append(w)
             w.grid(row=r, column=1, sticky="w", pady=6)
-            if r == 1:
+            if var is self.vars[0]:
                 w.focus_set()
-        self.label(self.body, "Participant: 4 digits (e.g. 0007) when the session includes RRST. "
-                              "Session: 1, 2, ...", fg=GREY)
+        self.label(self.body, "Participant: 4 digits (e.g. 0007) when the session includes RRST. Session: 1, 2, ... "
+                              "Short test: 9999 and the next test session. Tutorials only: session 0.", fg=GREY)
         self.order_choice = tk.IntVar(value=-1)
         self.order_box = ttk.Frame(self.body)
         self.order_box.pack(fill="x", anchor="w")
@@ -1123,9 +1346,40 @@ class App:
         b.pack(anchor="w", pady=10)
         self.root.bind("<Return>", lambda e: self.start_next())
         self.protocol_var.trace_add("write", lambda *_: self.order_choice.set(-1))
+        self.protocol_var.trace_add("write", lambda *_: self.apply_mode())   # test numbers come from its log_dir
         for var in [self.protocol_var] + self.vars[1:]:
             var.trace_add("write", lambda *_: self.update_order_preview())
         self.update_order_preview()
+
+    def start_log_dir(self):
+        """Where the picked protocol keeps its session logs (the test session numbers are counted there)."""
+        name = self.protocol_var.get()
+        protocol = self.cached_protocol(name) if name else None
+        return protocol["log_dir"] if protocol else self.default_log_dir
+
+    def apply_mode(self):
+        """The mode's fixed start screen fields: filled in and locked (Short test: participant 9999 and the
+        next test session; Tutorials only: session 0); the others typed by the RA. A value a mode filled in is
+        cleared when another mode no longer fixes it; what the RA typed stays."""
+        mode = self.mode_var.get()
+        try:
+            fixed = mode_fields(mode, self.start_log_dir())
+            message = ""
+        except ValueError as e:   # test sessions used up: the session stays empty, Next says why
+            fixed, message = {"participant": TEST_PARTICIPANT, "session": ""}, str(e)
+        for i, field in ((1, "participant"), (2, "session")):
+            var, entry, value = self.vars[i], self.entries[i], fixed[field]
+            if value is None:
+                if field in self.auto_filled and var.get() == self.auto_filled[field]:
+                    var.set("")
+                self.auto_filled.pop(field, None)
+                entry.config(state="normal")
+            else:
+                var.set(value)
+                self.auto_filled[field] = value
+                entry.config(state="disabled")
+        if self.start_msg is not None:
+            self.start_msg.config(text=message)
 
     def cached_protocol(self, name):
         if name not in self.proto_cache:
@@ -1155,7 +1409,7 @@ class App:
             return
         field = "participant" if cb["rule"] == "participant_parity" else "session"
         who, problems = validate_start("XX", self.vars[1].get(), self.vars[2].get(),
-                                       digits_only=protocol["participant_digits_only"])
+                                       digits_only=protocol["participant_digits_only"], mode=self.mode_var.get())
         if not any(p.lower().startswith(field) for p in problems):
             try:
                 order, reason = counterbalance_order(cb, who)
@@ -1177,27 +1431,25 @@ class App:
         except ProtocolError as e:
             self.start_msg.config(text=str(e))
             return
-        who, problems = validate_start(*(v.get() for v in self.vars),
-                                       digits_only=protocol["participant_digits_only"])
-        if problems:
-            self.start_msg.config(text="\n".join(problems))
+        mode = self.mode_var.get()
+        if mode == "test":
+            self.apply_mode()   # the test session number counted again just before it is used
+        try:
+            protocol, who, order_line = session_plan(protocol, [v.get() for v in self.vars], mode,
+                                                     self.order_choice.get())
+        except ValueError as e:
+            self.start_msg.config(text=str(e))
             return
-        order_line = ""
-        if protocol["counterbalance"]:
-            try:
-                order, reason = counterbalance_order(protocol["counterbalance"], who, self.order_choice.get())
-            except ValueError as e:
-                self.start_msg.config(text=str(e))
-                return
-            protocol = apply_counterbalance(protocol, order, reason)
-            order_line = f"\nOrder: {order_text(protocol, order)} ({reason})"
-        if not messagebox.askyesno("Check", f"Protocol: {protocol['name']}\nRA: {who['initials']}\n"
-                                   f"Participant: {who['participant']}\nSession: {who['session']}{order_line}\n\n"
+        steps_line = f"\nSteps: {len(protocol['steps'])} (tutorials only)" if mode == "tutorial_only" else ""
+        if not messagebox.askyesno("Check", f"Mode: {MODE_LABELS[mode]}\nProtocol: {protocol['name']}\n"
+                                   f"RA: {who['initials']}\nParticipant: {who['participant']}\n"
+                                   f"Session: {who['session']}{order_line}{steps_line}\n\n"
                                    "Is this correct?", parent=self.root):
             return
         self.root.unbind("<Return>")
         self.protocol = protocol
-        self.session = Session(protocol, who, demo=self.args.demo)
+        self.mode = mode
+        self.session = Session(protocol, who, demo=self.args.demo, mode=mode)
         if not self.args.demo and any(s["physio"] for s in protocol["steps"]):
             self.link = handoff.RunnerLink(self.session.session_id, who["participant"], who["session"])
             self.link.values()
@@ -1347,6 +1599,12 @@ class App:
         problem = launch_problem(step["launch"])
         if problem:
             self.label(main, problem, BOLD, fg=AMBER if launch_pending(step["launch"]) else RED, wrap=wrap)
+        note = mode_note(step, self.mode)
+        if note:
+            self.label(main, note, BOLD, fg=AMBER, wrap=wrap)
+        added = args_note(step_args(step, self.mode, self.session.who["session"]), demo=self.args.demo)
+        if added:
+            self.label(main, added, SMALL, fg=GREY, wrap=wrap)
         tk.Frame(main, height=6).pack(fill="x")
         self.physio_line = self.status_line(main, SMALL, wrap)
         self.proc_line = self.status_line(main, BOLD, wrap)
@@ -1692,9 +1950,10 @@ class App:
                 self.session.physio(sid, f"sent participant {self.session.who['participant']}, session "
                                          f"{self.session.who['session']}, recording {physio['recording']}")
         by_hand, proc = False, None
+        extra = launch_args(step, self.mode, self.session.who["session"], self.args.demo)
         if step["launch"] is not None:
             try:
-                proc = start_launch(step["launch"], self.values())
+                proc = start_launch(step["launch"], self.values(), extra)
             except OSError as e:
                 self.session.launch_failed(sid, str(e))
                 if not messagebox.askyesno("Could not start the task", f"{e}\n\nOpen the task from its desktop "
@@ -1704,7 +1963,8 @@ class App:
                     self.update_step_buttons()
                     return
                 by_hand = True
-        n = self.session.start(sid, by_hand=by_hand)
+        launched = step["launch"] is not None and not by_hand
+        n = self.session.start(sid, by_hand=by_hand, extra_args=extra if launched else None)
         now = clock()
         if proc is not None:
             self.procs[sid] = {"proc": proc, "attempt": n, "returns": step["launch"].get("returns", "end"),
