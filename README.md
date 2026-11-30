@@ -170,6 +170,14 @@ Full screen, mouse only, about a minute.
 To stop early: press **Esc**, then **Yes** at *Quit ratings?*. What was answered so far is saved, and the
 file is marked *aborted*. Tell the researcher.
 
+**With a rest first** (`--rest-seconds 300`, e.g. `windows\vas_ratings.bat --participant 0007 --session 1
+--set rest-body --rest-seconds 300`): a first screen says *Please sit back, relax and keep your eyes open,
+looking at the cross. This takes 5 minutes.* The RA clicks **Start**: only a fixation cross shows (no
+countdown, no mouse pointer) for the 300 s, then the instruction screen and the questions follow. **Esc**
+during the rest asks *Quit?*; **Yes** stops it (file marked *aborted*, `rest_completed` false). The sidecar
+records `rest_seconds`, `rest_completed`, `rest_start` / `rest_end` (wall clock and LSL time) and
+`rest_duration_s`.
+
 **Files** (in the participant's data folder, beside the Physio Recorder's recordings; a new time stamp per
 run, never overwritten):
 - `data\sub-0007\ses-1\sub-0007_ses-1_vas-rest-body_<YYYYMMDD-HHMMSS>.csv`: one row per item:
@@ -185,11 +193,12 @@ Both files are rewritten after every answer, so a crash keeps the answers given 
 cancelled or on an error (from `vas_ratings.bat` the exit code is not passed on: it starts the app and
 returns).
 
-**LSL markers.** The app opens a marker stream `VAS` (type `Markers`) and sends `vas_start`,
+**LSL markers.** At start-up (before the rest screen) the app opens a marker stream `VAS` (type `Markers`)
+and sends `rest_start`, `rest_end` (or `rest_aborted`) when there is a rest, then `vas_start`,
 `item_<id>_onset`, `item_<id>_response_<rating>` (e.g. `item_heart_response_62.3`), and `vas_end` or
 `vas_aborted`. The Physio Recorder records a marker stream only if it is already online when the
-recording starts, so the markers are in an `.xdf` file only if the ratings window was opened before
-**Start recording** in the Physio Recorder. The CSV and JSON never depend on it: the ratings work without
+recording starts, so the markers are in an `.xdf` file only if the ratings app was opened before the
+recording started. The CSV and JSON never depend on it: the ratings work without
 LSL or without a recording.
 
 **Item sets (researchers).** One JSON file per set in `vas\` (`vas\rest-body.json`), named with lower-case
