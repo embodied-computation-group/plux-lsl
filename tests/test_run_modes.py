@@ -448,4 +448,4 @@ def test_shipped_protocols_real_and_test_arguments():
     hrd = sr.filled_launch(by_id["hrd"]["launch"], VALUES, sr.step_args(by_id["hrd"], "real", "1"))
     assert hrd["command"][-2:] == ["--tutorial", "reminder"]
     rrst = sr.filled_launch(by_id["rrst"]["launch"], VALUES, sr.step_args(by_id["rrst"], "test", "901"))
-    assert rrst["command"][-4:] == ["-Language", "e", "-Trials", "4"]  # RRST takes even trial counts only
+    assert rrst["command"][-6:] == ["-Language", "e", "-TaskVas", "Off", "-Trials", "4"]  # RRST takes even trial counts only

@@ -407,7 +407,7 @@ def test_full_battery_passes_every_value_and_types_nothing():
     rrst = sr.filled_launch(by_id["rrst"]["launch"], VALUES)
     assert rrst["command"] == ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
                                "-File", "C:\\cannabodies\\launchers\\Start-RRST.ps1", "-Participant", "0007",
-                               "-Session", "1", "-Language", "e"]
+                               "-Session", "1", "-Language", "e", "-TaskVas", "Off"]
     assert rrst["returns"] == "started"   # Start-RRST.ps1 returns once MATLAB has started
     assert sr.filled_launch(by_id["effort"]["launch"], VALUES)["command"] == [
         "C:\\cannabodies\\effort-reward-dynamometer\\windows\\run_task.bat", "--participant", "0007", "--session", "1"]

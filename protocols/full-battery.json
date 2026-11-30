@@ -177,7 +177,7 @@
         "Test breaths (1-2) through the mouthpiece show in the Flow trace"
       ],
       "launch": {
-        "command": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:\\cannabodies\\launchers\\Start-RRST.ps1", "-Participant", "{participant}", "-Session", "{session}", "-Language", "e"],
+        "command": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:\\cannabodies\\launchers\\Start-RRST.ps1", "-Participant", "{participant}", "-Session", "{session}", "-Language", "e", "-TaskVas", "Off"],
         "returns": "started"
       },
       "physio": {"recording": "RRST"},
