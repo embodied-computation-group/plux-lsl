@@ -9,7 +9,18 @@ Workflow: 1) Check signals -> fix anything not green.  2) Start recording ->
 participant screen shows instructions; RA presses Space to begin, the
 participant sees a fixation cross for the whole window; Esc twice stops early.
 3) PASS / CHECK summary for the file just saved.
+
+One copy per Windows user: opening it again brings the open window to the front (app_start.py).
 """
+
+if __name__ == "__main__":
+    # Before the slow imports below (a first start can take a minute): a second copy exits here at once,
+    # and the first shows a "starting" window while they run. main() builds the app in that window.
+    import app_start
+    STARTING = app_start.begin(app_start.RECORDER, ("lsl_quiet", "numpy", "pylsl", "matplotlib.figure",
+                                                     "pyxdf", "check_xdf", "monitor", "recorder"))
+else:
+    STARTING = None
 
 import argparse
 import ctypes
@@ -1363,7 +1374,7 @@ def main():
     except (AttributeError, OSError):
         pass
     try:
-        root = tk.Tk()
+        root = (STARTING and STARTING.take_root()) or tk.Tk()   # the starting window becomes the app's
         app = App(root, args)
         root.report_callback_exception = app.tk_error
         threading.excepthook = app.thread_error
