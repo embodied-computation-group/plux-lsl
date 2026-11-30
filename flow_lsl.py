@@ -24,7 +24,7 @@ from pylsl import StreamInfo, StreamOutlet, cf_double64, local_clock
 from serial import SerialException
 from serial.tools import list_ports
 from sensirion_shdlc_driver import ShdlcConnection, ShdlcSerialPort
-from sensirion_shdlc_driver.errors import ShdlcDeviceError
+from sensirion_shdlc_driver.errors import ShdlcDeviceError, ShdlcResponseError
 from sensirion_shdlc_sensorbridge import SensorBridgePort, SensorBridgeShdlcDevice
 from sensirion_sensorbridge_i2c_sfm.sfm3019.commands import Sfm3019I2cCmdReadMeas
 from sensirion_sensorbridge_i2c_sfm.sfm3019.device import Sfm3019I2cSensorBridgeDevice
@@ -36,6 +36,7 @@ SFM_ADDRESS = 0x2E
 SUPPLY_V = 3.3
 I2C_HZ = 400e3
 PACKET = 6 + 1   # flow + temp words with CRC, plus the bridge's status byte
+MAX_BAD_FRAMES_IN_A_ROW = 5   # corrupted serial frames from the bridge tolerated back to back
 
 
 def find_port():
@@ -67,6 +68,7 @@ class Bridge:
         self.n_samples = 0
         self.n_gaps = 0
         self.n_dropped = 0
+        self.n_bad_frames = 0
 
     def close(self):
         try:
@@ -132,14 +134,35 @@ class Bridge:
 
         self.handle = start()
         restarts = 0
+        bad_in_a_row = 0
         seq = 0
         t_start = t_report = time.perf_counter()
+        t_last = local_clock()
         while not self.stop_requested:
             # The bridge answers with every sample taken up to this request, so the
             # request time stamps the newest sample. One read takes ~20 ms (FTDI latency).
             t_req = local_clock()
             try:
                 buf = self.dev.read_buffer(self.handle)
+            except ShdlcResponseError as e:
+                # A corrupted serial frame ("Wrong checksum", seen in the field after ~35 s of clean
+                # streaming): the samples in it are lost. Leave a gap in nSeq the size of the time
+                # since the last good read, restart the sampling to resynchronise, and go on; only
+                # several bad frames in a row stop the stream.
+                bad_in_a_row += 1
+                self.n_bad_frames += 1
+                if bad_in_a_row > MAX_BAD_FRAMES_IN_A_ROW:
+                    raise
+                missed = max(1, round((t_req - t_last) * rate))
+                self.n_gaps += 1
+                self.n_dropped += missed
+                seq += missed
+                print(f"Bad frame from the bridge ({e}); about {missed} samples lost; restarting the sampling.",
+                      flush=True)
+                time.sleep(0.05)
+                self.handle = start()
+                t_last = local_clock()
+                continue
             except ShdlcDeviceError as e:
                 # Seen once right after the bridge was re-plugged: the first read was
                 # refused ("parameter out of range"). Restarting the sampling fixed it.
@@ -150,6 +173,8 @@ class Bridge:
                 time.sleep(0.2)
                 self.handle = start()
                 continue
+            bad_in_a_row = 0
+            t_last = t_req
             lost = buf.lost_bytes // PACKET
             if lost:
                 self.n_gaps += 1
