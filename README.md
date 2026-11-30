@@ -274,6 +274,83 @@ ratings app runs, with its `VAS` markers) and **PVT 1 (web)**, **PVT 2 (web)**, 
 triggers, no fixation screen: the PVT runs in the browser; Stop recording, or Done in the Session Runner,
 ends it). The 15-minute rest types are unchanged.
 
+---
+
+## VAS ratings (body sensations after the resting recording)
+
+Right after the resting ECG recording, the participant rates six body sensations (heartbeat, breathing,
+stomach, sweaty palms, feeling high, pleasant/euphoric feeling) on lines from *Not at all* to *Extremely*.
+Full screen, mouse only, about a minute.
+
+1. Open it with the participant's values (the participant ID is **exactly 4 digits**, e.g. `0007`; session
+   `1`, not `01`):
+   `windows\vas_ratings.bat --participant 0007 --session 1 --set rest-body`
+   (with no values, a small window asks for them: for testing).
+2. Hand the mouse to the participant. They read the instruction screen and click **Start**.
+3. One question per screen. There is no marker until they click on the line; **Continue** stays grey until
+   then. They can click again or drag to adjust it, and **Back** returns to the previous question. No
+   number is shown.
+4. After the last question a *Thank you* screen shows and closes by itself after 3 s (or on a click).
+   The ratings are saved.
+
+To stop early: press **Esc**, then **Yes** at *Quit ratings?*. What was answered so far is saved, and the
+file is marked *aborted*. Tell the researcher.
+
+**With a rest first** (`--rest-seconds 300`, e.g. `windows\vas_ratings.bat --participant 0007 --session 1
+--set rest-body --rest-seconds 300`): a first screen says *Please sit back, relax and keep your eyes open,
+looking at the cross. This takes 5 minutes.* The RA clicks **Start**: only a fixation cross shows (no
+countdown, no mouse pointer) for the 300 s, then the instruction screen and the questions follow. **Esc**
+during the rest asks *Quit?*; **Yes** stops it (file marked *aborted*, `rest_completed` false). The sidecar
+records `rest_seconds`, `rest_completed`, `rest_start` / `rest_end` (wall clock and LSL time) and
+`rest_duration_s`.
+
+**Files** (in the participant's data folder, beside the Physio Recorder's recordings; a new time stamp per
+run, never overwritten):
+- `data\sub-0007\ses-1\sub-0007_ses-1_vas-rest-body_<YYYYMMDD-HHMMSS>.csv`: one row per item:
+  `rating` (0 = left anchor to 100 = right anchor, one decimal; empty = not answered), `rt_s` (onset to
+  Continue), `n_changes` (marker placements: the first click counts 1, each later click or drag 1),
+  `onset_time` and `onset_lsl`, plus `n_visits`, `first_rating` and `time_on_item_s` for items changed after
+  **Back**.
+- `...json` beside it: status (`complete`, `aborted`, `error`), the item texts used, the item set file's
+  SHA-256, the app version (git short hash) and what every column means.
+
+Both files are rewritten after every answer, so a crash keeps the answers given so far. Errors go to
+`logs\vas_ratings\vas-ratings_errors.txt`. Exit code 0 when every item was answered, 1 when aborted,
+cancelled or on an error (from `vas_ratings.bat` the exit code is not passed on: it starts the app and
+returns).
+
+**LSL markers.** At start-up (before the rest screen) the app opens a marker stream `VAS` (type `Markers`)
+and sends `rest_start`, `rest_end` (or `rest_aborted`) when there is a rest, then `vas_start`,
+`item_<id>_onset`, `item_<id>_response_<rating>` (e.g. `item_heart_response_62.3`), and `vas_end` or
+`vas_aborted`. The Physio Recorder records a marker stream only if it is already online when the
+recording starts, so the markers are in an `.xdf` file only if the ratings app was opened before the
+recording started. The CSV and JSON never depend on it: the ratings work without
+LSL or without a recording.
+
+**Item sets (researchers).** One JSON file per set in `vas\` (`vas\rest-body.json`), named with lower-case
+letters, digits and dashes (the name goes into the output file names). Items are shown in the order listed.
+Keys starting with `_` are notes and are ignored; any other unknown key is an error.
+
+```json
+{
+  "_note": "who approved the wording, when",
+  "title": "Body sensations after the resting recording",
+  "instructions": "Please answer six short questions ...",
+  "thank_you": "Thank you.",
+  "items": [
+    {"id": "heart", "question": "How strongly do you feel your heartbeat right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"}
+  ]
+}
+```
+
+`id`: lower-case letters and digits, unique (used in the CSV and the LSL markers). If you add or remove
+items, change the number in `instructions` too. The file's hash goes into every JSON sidecar, so any edit
+to the wording can be traced to the runs that used it. `--windowed` shows a 1366x768 window instead of
+full screen (to check the layout of a new set on a large monitor).
+
+---
+
 ## RA checklist: resting recording (15 min, baseline or peak)
 
 1. **Hub off the charger, then on.** Unplug the charger first: never put sensors on anyone, or record,
