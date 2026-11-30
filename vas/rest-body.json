@@ -1,0 +1,20 @@
+{
+  "_note": "Item questions and anchors approved 30 Nov 2026 by the study lead. Rated right after the resting ECG recording. Item order is the order below. If you add or remove items, also change the number in the instructions.",
+  "title": "Body sensations after the resting recording",
+  "instructions": "Please answer six short questions about how your body feels right now. Click on the line to place the marker, adjust it if you like, then click Continue.",
+  "thank_you": "Thank you.",
+  "items": [
+    {"id": "heart", "question": "How strongly do you feel your heartbeat right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "breathing", "question": "How strongly do you feel your breathing right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "stomach", "question": "How strongly do you feel sensations in your stomach right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "palms", "question": "How sweaty are your palms right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "high", "question": "How high do you feel right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "euphoria", "question": "How strong is any pleasant, euphoric feeling in your body right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"}
+  ]
+}
