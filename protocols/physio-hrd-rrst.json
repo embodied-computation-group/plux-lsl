@@ -25,7 +25,7 @@
       "id": "hrd",
       "title": "HRD (heart rate discrimination)",
       "instructions": "Press Start: HRD opens and records by itself. Press Done when HRD has finished and the Physio Recorder shows PASS.",
-      "more": "Participant and session are passed in (no dialog). If HRD shows an error box (for example: this participant and session already has a folder), read it, press Problem... and tell the researcher.",
+      "more": "Participant and session are passed in (no dialog). If HRD shows an error box (for example: this participant and session already has a folder), read it, press Problem... and tell the researcher. Done then opens the post-task ratings for the participant (twelve sliders); the next step opens by itself when they close. Problem... or Skip... opens no ratings.",
       "prompts": [
         "Physio Recorder shows HRD: 1 Check signals, all channels green"
       ],
@@ -35,13 +35,19 @@
       },
       "physio": {"recording": "HRD", "control": "task"},
       "variants": {"test": ["--test-trials", "5"], "tutorial_only": ["--tutorial-only"], "tutorial_full": ["--tutorial", "full"], "tutorial_reminder": ["--tutorial", "reminder"], "tutorial_off": ["--tutorial", "off"]},
-      "tutorial": "reminder"
+      "tutorial": "reminder",
+      "after": {
+        "title": "Post-task ratings",
+        "command": ["C:\\cannabodies\\plux-lsl\\.venv\\Scripts\\pythonw.exe", "vas_ratings.py", "--participant", "{participant}", "--session", "{session}", "--set", "post-task", "--label", "after-hrd"],
+        "cwd": "C:\\cannabodies\\plux-lsl",
+        "physio": {"recording": "Post-task ratings HRD", "control": "while_running", "wait_for_stream": "VAS"}
+      }
     },
     {
       "id": "rrst",
       "title": "RRST (breathing resistance)",
       "instructions": "Press Start: RRST opens in MATLAB and records by itself. Press Done when RRST has finished and the Physio Recorder shows PASS.",
-      "more": "Subject ID, session and language are passed in (no questions to answer). The recording stops a few seconds after RRST finishes.",
+      "more": "Subject ID, session and language are passed in (no questions to answer). The recording stops a few seconds after RRST finishes. Done then opens the post-task ratings for the participant (twelve sliders); the next step opens by itself when they close. Problem... or Skip... opens no ratings.",
       "prompts": [
         "RRST device and SensorBridge plugged in",
         "Tube in, wedge parked",
@@ -55,7 +61,13 @@
       },
       "physio": {"recording": "RRST", "control": "task"},
       "variants": {"test": ["-Trials", "4"], "tutorial_only": ["-TutorialOnly"], "tutorial_full": ["-Tutorial", "Full"], "tutorial_reminder": ["-Tutorial", "Reminder"], "tutorial_off": []},
-      "tutorial": "reminder"
+      "tutorial": "reminder",
+      "after": {
+        "title": "Post-task ratings",
+        "command": ["C:\\cannabodies\\plux-lsl\\.venv\\Scripts\\pythonw.exe", "vas_ratings.py", "--participant", "{participant}", "--session", "{session}", "--set", "post-task", "--label", "after-rrst"],
+        "cwd": "C:\\cannabodies\\plux-lsl",
+        "physio": {"recording": "Post-task ratings RRST", "control": "while_running", "wait_for_stream": "VAS"}
+      }
     }
   ]
 }

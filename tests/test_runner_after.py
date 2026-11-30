@@ -466,3 +466,42 @@ def test_check_lists_the_after_programs(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "  TODO  hrd (after Done): " in out and "Cannot find " + str(tmp_path / "missing.py") in out
     assert "1 launch target(s) to fill in or fix." in out
+
+
+# ---- the shipped protocols
+
+def shipped_after(sid):
+    return {"title": "Post-task ratings",
+            "command": [PY, "vas_ratings.py", "--participant", "{participant}", "--session", "{session}",
+                        "--set", "post-task", "--label", f"after-{sid}"], "cwd": CWD,
+            "physio": {"recording": f"Post-task ratings {sid.upper()}", "control": "while_running",
+                       "wait_for_stream": "VAS"}}
+
+
+@pytest.mark.parametrize("name", ["full-battery", "hrd-rrst", "physio-hrd-rrst", "rrst-only"])
+def test_every_shipped_protocol_rates_after_hrd_and_rrst(name):
+    p = sr.load_protocol(name)
+    for s in p["steps"]:
+        if s["id"] in ("hrd", "rrst"):
+            assert s["after"] == shipped_after(s["id"]), (name, s["id"])
+            assert "post-task ratings" in s["more"].lower(), (name, s["id"])
+        else:
+            assert s["after"] is None, (name, s["id"])
+    assert "rrst" in {s["id"] for s in p["steps"]}
+
+
+def test_shipped_post_task_ratings_follow_the_counterbalanced_task():
+    p = sr.load_protocol("full-battery")
+    plan, who, _ = sr.session_plan(p, ("JD", "0008", "1"), "real")
+    by_place = [(s["id"], s["at"], s["after"]["command"][-1]) for s in plan["steps"] if s["after"]]
+    assert by_place == [("rrst", "after effort", "after-rrst"), ("hrd", "after task A", "after-hrd")]
+    plan, who, _ = sr.session_plan(p, ("JD", "0008", "0"), "tutorial_only")
+    assert all(s["after"] is None for s in plan["steps"])
+
+
+def test_shipped_check_lists_the_after_programs(capsys):
+    sr.main(["--check", "hrd-rrst"])
+    out = capsys.readouterr().out
+    assert out.count("hrd (after Done): ") == 1 and out.count("rrst (after Done): ") == 1
+    assert "--label after-rrst  (in C:\\cannabodies\\plux-lsl)  [Physio Recorder: Post-task ratings RRST, " \
+           "while_running]" in out
