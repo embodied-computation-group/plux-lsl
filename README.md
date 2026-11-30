@@ -11,9 +11,13 @@ Data: `plux-lsl\data\sub-<ID>\ses-<N>\sub-<ID>_ses-<N>_task-<recording>_physio.x
 ## Session Runner (the whole session, step by step)
 
 A second, small window that walks you through the session in the protocol's order and opens each task
-for you. It does **not** record anything and does not control the Physio Recorder: keep the Physio
-Recorder open beside it (it starts and stops recording by itself, as in the checklists below). The
-checklists below have the details for each task.
+for you. You type the participant, session and your initials **once**, on its first screen: in the *Full
+battery* protocol every task gets them from the Session Runner (no ID dialog to fill in), and so does the
+Physio Recorder (participant, session and the recording type for each step). The Session Runner does
+not record anything itself: keep the Physio Recorder open beside it. Tasks with their own triggers (HRD,
+RRST, effort task) start and stop the recording by themselves, as in the checklists below; for the steps
+without triggers (rest + body ratings, PVT) the Session Runner starts and stops it. The checklists below
+have the details for each task.
 
 Open **Session Runner** (desktop shortcut, or `windows\session_runner.bat`).
 
@@ -24,7 +28,11 @@ Open **Session Runner** (desktop shortcut, or `windows\session_runner.bat`).
    not `01`). The participant ID is **exactly 4 digits** (`0001` to `9999`, e.g. `0007`, never `7`)
    whenever the protocol includes RRST: RRST names its files with 4 digits, so every task must get the
    same 4-digit ID. Otherwise letters and digits, no dashes or spaces.
-3. Click **Next**, check the summary, click **Yes**. A red line under the fields says what to fix.
+3. In *Full battery*, the order of HRD and RRST is shown in blue under the fields as soon as the
+   participant ID is complete, e.g. *Order today: RRST first, then HRD (participant 0008 is even)*. (If the
+   protocol says the RA picks the order, two buttons appear instead: pick one.)
+4. Click **Next**, check the summary (it includes the order), click **Yes**. A red line under the fields
+   says what to fix.
 
 From now on the participant, session and your initials are shown at the top of every screen.
 
@@ -38,15 +46,27 @@ really not needed today, **Continue anyway** asks for a one-line reason, which g
 **Screen 3, 4, ...: one screen per step** (e.g. *Step 2 of 4: HRD*).
 1. Read the instructions. Do what the tick boxes say and tick each one; **Start** stays grey until all
    are ticked.
-2. The yellow box says **what to type into the task when it asks** (and what to pick in the Physio
-   Recorder). Type exactly that. RRST asks three questions in the MATLAB window (subject ID, session
-   number, language `e`): type each value and press Enter.
-3. Click **Start**. The task opens (for the resting recording nothing opens: you start it in the Physio
-   Recorder). The Session Runner stays usable while the task runs.
+2. A green box **Nothing to type** means the task gets the participant and session from here, and the
+   Physio Recorder gets participant, session and the recording type (its fields change by themselves,
+   and a blue line under them says *Filled in by the Session Runner*). A yellow box (protocols that open
+   tasks from desktop shortcuts) says **what to type into the task when it asks**: type exactly that.
+3. Click **Start**. The task opens. The Session Runner stays usable while the task runs. Under the
+   instructions it shows:
+   - *Task running* / *Task program closed (exit code 0)*. For RRST: *The launcher started the task*
+     (MATLAB then runs RRST in its own window).
+   - In red, with a message box: *The task did not start or ended with an ERROR* / *The launcher REFUSED to
+     start the task* (exit code not 0), e.g. HRD refusing because this participant and session already has
+     a folder, or RRST because the device is not plugged in. Read the task's own message, press
+     **Problem...**, fix it, then **Start again (repeat)**.
+   - *Physio Recorder: ...*: what the Physio Recorder is doing (green), *has not picked up the values yet*
+     (amber), or *no answer. Is it open?* (red: open it from the desktop; type the values into it by
+     hand if it still does not answer).
    - *Could not start the task* (or a red line on the screen saying the launch target is not set up):
      open the task from its desktop shortcut, then click **Yes**; the log notes it was opened by hand.
-     Tell the researcher.
+     Tell the researcher. A PVT step whose web address is not known yet says so in amber: open it by
+     hand if the researcher has told you how, otherwise **Skip step...**.
 4. When the task has finished and the Physio Recorder shows PASS, click **Done**: the next step opens.
+   The Session Runner never presses Done for you.
    - Something went wrong: click **Problem...** and type one line. Then **Start again (repeat)** once it
      is fixed (it asks first, and is logged as a repeat), or **Next step** to go on.
    - Not doing this step today: **Skip step...** asks for a reason.
@@ -54,7 +74,18 @@ really not needed today, **Continue anyway** asks for a one-line reason, which g
 5. **All steps** (the list on the left) shows every step with its status: *not started*, *started*,
    *done*, *problem* or *skipped*; the step on screen is highlighted. Click any step to open it, in any
    order (for example when today's order differs from the protocol's). **Next step** and **Done** still
-   go to the step below it in the list. Opening a step out of order is logged (`GOTO`).
+   go to the step below it in the list. Opening a step out of order is logged (`GOTO`). A long list
+   scrolls with the mouse wheel.
+
+**Checklist steps** (marked `[  ]` in the list: blood samples, questionnaires, tests, administration)
+open nothing: tick each item as it is done, then **Done** (there is no Start). Something missing:
+**Problem...** with a note. Each step shows its time, e.g. *+60 min* (minutes after administration) or
+*after effort*.
+
+**Administration (time zero).** Press **Done** on *THC or placebo administration* right after the
+participant has finished. From then on the top line shows *Since administration 0:42 (at 10:22)*, and the
+list shows the clock time of every step, e.g. *+60 min (11:22)*. It only shows the times; there are no
+alarms.
 
 **Last screen: Session finished.** A table of every step: done, skipped or problem, attempts, times
 and notes, and the order the steps were started in. A step never opened shows *not started*. A red line
@@ -71,9 +102,12 @@ LOG NOT SAVED*, write things down on paper and tell the researcher.
 
 ### Session Runner: protocol files (researchers)
 
-One file per protocol in `protocols\`, named by content: `full-battery.json` (rest, HRD, RRST, effort),
-`physio-hrd-rrst.json` (rest, HRD, RRST), `rrst-only.json`. The step orders are provisional. Keys
-starting with `_` are notes and are ignored; any other unknown key is an error (catches typos).
+One file per protocol in `protocols\`, named by content: `full-battery.json` (one visit: checklist steps
+for tests, blood samples, questionnaires and administration; rest + body ratings, PVT 1-3, effort task,
+HRD and RRST counterbalanced; every task launched with the values passed in), `physio-hrd-rrst.json`
+(rest, HRD, RRST) and `rrst-only.json` (both still open the tasks from the Desktop shortcuts, with the
+yellow "type this" box). Keys starting with `_` are notes and are ignored; any other unknown key is an
+error (catches typos).
 
 The order of the objects in `steps` is the default order, and the protocol file is the only place it is
 set: to change the order, reorder the steps in the protocol JSON. (On the day, the RA can still open any
@@ -114,7 +148,7 @@ step from the step list.)
   participant ID of exactly 4 digits (`0001` to `9999`). RRST reads the subject ID as a number and
   names its files `RRST_%04d`, so `1` and `0001` would not match the Physio Recorder's and HRD's files.
 - `type_into_task`: `[what the task asks, value]` pairs; `{participant}`, `{session}`, `{initials}` are
-  replaced by what the RA entered.
+  replaced by what the RA entered. Only for values the task still asks for.
 - `log_dir`: relative to the plux-lsl folder (default `logs/session_runner`); never inside a `data` folder.
 - `.venv\Scripts\python.exe session_runner.py --check full-battery`: no window; lists each step's
   launch target as `ok` or `TODO` (placeholder or missing file) and ends with *Everything is set up.*
@@ -122,6 +156,70 @@ step from the step list.)
 - `windows\session_runner.bat full-battery` opens with that protocol picked; with no argument the RA
   picks it from the list. `windows\session_runner.bat --demo` opens the demo (every Start opens
   Notepad, log names end in `_demo`).
+
+**Passing the values to the tasks.** In a `"command"` launch, `{participant}`, `{session}`, `{ra}` (same as
+`{initials}`) and `{language}` (the protocol's `"language"`, default `english`) are replaced in every
+argument and in `"cwd"`. An `"open"` value starting with `http://` or `https://` is a web address, opened
+in the default browser, with the values URL-encoded:
+
+```json
+"launch": {"command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "hrd_launcher.py",
+                       "--participant", "{participant}", "--session", "{session}", "--language", "{language}"],
+           "cwd": "C:\\cannabodies\\cardioception"},
+"launch": {"open": "https://example.org/pvt?participant={participant}&session={session}"}
+```
+
+- The step screen shows the green *Nothing to type* box for a launch containing `{participant}` and no
+  `type_into_task`.
+- `"returns": "started"` (optional): the program exits once it has started the task (Start-RRST.ps1 starts
+  MATLAB and returns), so exit code 0 is shown as *the launcher started the task*, not as the end of the
+  task. Default `"end"`.
+- `"pending": "<why>"` (optional): the launch is not known yet (e.g. the PVT's web address). The step
+  says so in amber and `--check` lists it as `WARN` (exit code still 0), not as `TODO`. Remove the key
+  once the real address is in.
+- `--check` also looks for the script files a command names (`.py`, `.ps1`, `.bat`, `.cmd`, `.m`; relative
+  ones in `"cwd"`), e.g. `hrd_launcher.py` and `Start-RRST.ps1`.
+
+**Counterbalancing.** Two steps can swap places by a rule:
+
+```json
+"counterbalance": {"steps": ["hrd", "rrst"], "rule": "participant_parity"}
+```
+
+- `participant_parity`: odd participant numbers (by the last digit) get the steps in the listed order
+  (`hrd` first), even ones the reverse. `session_parity`: the same by session number. `ask`: the RA picks
+  the order on the start screen. Changing the rule is changing that one word.
+- The two steps stay where they are in `steps`; only which of them is at each place changes. Each place
+  keeps its `"at"`, so whichever task comes first is at the first place's time.
+- The order is shown on the start screen and in the confirmation, and logged: `ORDER` in the text log,
+  `"counterbalance": {"rule", "steps", "order", "reason"}` in the JSON log.
+
+**Checklist steps, times and time zero.**
+- `"kind": "info"`: a checklist step (launch `null`, no `physio`): tick boxes and Done, no Start.
+- `"at"`: a short text shown in the step list and on the step, e.g. `"+20 min"`, `"-60 min"`,
+  `"+10-15 min"` or `"after effort"`. The ones of the form `+N min` / `-N min` get a clock time once time
+  zero is set.
+- `"time_zero": true` on one step (administration): its Done sets time zero (`TIMEZERO` in the log,
+  `"time_zero"` in the JSON).
+
+**The Physio Recorder from the protocol.** `"physio": {"recording": "<recording type>", "control": ...}` on
+a step sends participant, session and that recording type to the Physio Recorder (see *Values from the
+Session Runner* below). `"recording"` is one of the Physio Recorder's recording types. `"control"`:
+- `task` (default): only the values; the task's triggers start and stop the recording (HRD, RRST,
+  effort task).
+- `start`: Start here starts a fixed-length recording (Rest - baseline / Rest - peak); it stops when its
+  time is up.
+- `start_stop`: Start here starts a recording with no fixed length (PVT 1/2/3 (web)); Done, Problem or
+  Skip here stops it.
+- `while_running`: for a `"command"` launch (Rest + VAS): the recording starts just after the program
+  has opened and stops 3 s after it has closed (Done also stops it). With `"wait_for_stream": "VAS"` it
+  starts as soon as that LSL stream is online, so the program's markers are in the recording (at most
+  10 s; then it starts anyway and the log says `WARNING: the VAS stream was not online`).
+
+The values are sent when a step with `physio` is shown (not yet finished) and again at Start, so the
+Physio Recorder already shows that step's recording while the RA does the tick boxes (for RRST its flow
+sensor connects then). `--demo` sends nothing. Protocols without `physio` (the two Desktop-shortcut
+protocols) never write to the Physio Recorder.
 
 **Adding a web task (internet shortcut on the Desktop).** A task that runs in the browser is opened from
 a `.url` file on the Desktop, exactly like the `.lnk` shortcuts:
@@ -149,6 +247,32 @@ The Session Runner does not see what happens in the browser: the RA presses **Do
 finished.
 
 ---
+
+## Values from the Session Runner
+
+When a Session Runner session uses a protocol with Physio Recorder steps, the Physio Recorder fills in
+**Participant**, **Session** and **Recording** by itself (within a second), and a blue line under the
+fields says *Filled in by the Session Runner at 10:42:05 for the step HRD ...*. The banner says
+*Session Runner: participant 0007, session 1, recording HRD filled in.*
+- You can still change the fields by hand; the Session Runner fills them in again only for the next step.
+- It **never** changes them while a recording starts, runs or is saved: new values wait until the
+  recording has been saved.
+- Recordings without task triggers are started by the Session Runner's Start only when the Physio
+  Recorder is checking signals (**1 Check signals** done). If it is not, the banner asks you to click
+  **1 Check signals**; after 60 s the request is dropped and the Session Runner's step screen says
+  *... NOT started*: click 1 Check signals, then Start again in the Session Runner.
+- Without the Session Runner (or after its session has ended, or with a file older than 8 hours) nothing
+  changes: use the Physio Recorder by hand as before.
+
+How (researchers): the Session Runner writes `logs\session_link\runner.json` (participant, session, the
+step's recording type, recordings to start and stop); the Physio Recorder reads it every 200 ms and writes
+`logs\session_link\recorder.json` every 2 s (what it is doing), which the Session Runner shows. Same PC,
+same user; no network. Code: `handoff.py`.
+
+New recording types: **Rest + VAS** (the rest + body ratings step: no fixed length, records while the
+ratings app runs, with its `VAS` markers) and **PVT 1 (web)**, **PVT 2 (web)**, **PVT 3 (web)** (no task
+triggers, no fixation screen: the PVT runs in the browser; Stop recording, or Done in the Session Runner,
+ends it). The 15-minute rest types are unchanged.
 
 ## RA checklist: resting recording (15 min, baseline or peak)
 
