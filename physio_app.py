@@ -50,6 +50,17 @@ from task_runs import FormSettle, TaskRuns
 import app_start
 import handoff
 
+
+def started_sound(root):
+    """Recording started by itself: the Windows 'Asterisk' chime, so it does not sound like the error
+    beep (Tk's bell, kept for problems). Falls back to the bell where winsound is missing."""
+    try:
+        import winsound
+        winsound.MessageBeep(winsound.MB_ICONASTERISK)
+    except Exception:
+        root.bell()
+
+
 # shown name -> file label; minutes (None = task: no fixation screen, runs until the task ends);
 # the task's LSL marker stream that must be online before recording starts; whether the
 # RRST airflow sensor ("Flow" stream) is expected; and for tasks, the prefix of the task's
@@ -1010,7 +1021,7 @@ class App:
             return  # just typed: wait until participant/session stay the same for FORM_SETTLE_S
         self.alert = None
         log.warning("%s stream appeared while not recording: starting automatically", name)
-        self.root.bell()
+        started_sound(self.root)
         self.start_recording(auto=f"{name} started")
 
     def resolve_task(self, name):
