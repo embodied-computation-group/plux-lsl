@@ -646,6 +646,7 @@ wires differently: the researcher sets `"ports"` in `devices.json`, e.g. `"ports
 | Flow: `REVERSE FLOW` | Flow sensor mounted backwards: arrow must point toward the participant. |
 | Flow: `CONSTANT FLOW` | Air moving all the time: leak in the circuit or a draught. |
 | Flow: `NOT CONNECTED` / `SensorBridge not found` | USB cable, or close SEK-ControlCenter (only one program can use the bridge). Then *Retry flow sensor*. |
+| SensorBridge broken, a spare **Sensirion RS485-USB sensor cable** at hand | Plug the SFM3019 into the cable and the cable into the laptop, with the SensorBridge unplugged. flow_lsl.py uses the cable by itself (scc1_cable.py; bench-tested 1000 Hz, 0 gaps). Unplug the Nonin first: both cables have the same USB ID. Kit check and the runner device check still look only for the SensorBridge: use *Continue anyway*. A new cable: run `scc1_probe.py` once. |
 | `Task triggers not found` (RRST) | RRST isn't running: start it in MATLAB; recording then starts by itself. |
 | `RRST is waiting for the recorder, but the flow sensor is not connected` | *Retry flow sensor* (USB cable, SEK-ControlCenter closed); recording then starts by itself. Or click Start manually to record without flow. |
 | `Dropped samples` > 0 | Bluetooth dropouts: keep the hub close to the laptop and charged. |

@@ -11,6 +11,11 @@ Channels: nSeq (bridge sample counter, gaps = lost samples), flow (slm, standard
 litres per minute at 20 degC), temperature (degC). Needs the SensorBridge driver,
 which comes with Sensirion's SEK-ControlCenter installer. ControlCenter must be
 closed while this runs, because only one program can hold the port.
+
+Fallback: if no SensorBridge is plugged in, a Sensirion RS485-USB sensor cable with the SFM3019
+is used instead (scc1_cable.py). It also samples on its own clock, at whole milliseconds, so
+--rate must divide 1000 (1000, 500, 250, 200, 125, 100, ...). The Nonin cable has the same
+USB ID, so the cable is recognised by its USB name; don't plug in both.
 """
 
 import argparse
@@ -20,6 +25,7 @@ import threading
 import time
 
 import lsl_quiet  # noqa: F401
+import scc1_cable
 from pylsl import StreamInfo, StreamOutlet, cf_double64, local_clock
 from serial import SerialException
 from serial.tools import list_ports
@@ -40,14 +46,30 @@ MAX_BAD_FRAMES_IN_A_ROW = 5   # corrupted serial frames from the bridge tolerate
 
 
 def find_port():
+    """(port, kind): the SensorBridge if there is one, else a Sensirion RS485-USB cable."""
     ports = [p.device for p in list_ports.comports() if (p.vid, p.pid) == (BRIDGE_VID, BRIDGE_PID)]
-    if not ports:
-        sys.exit("SensorBridge not found.\n"
-                 "  - Is its USB cable plugged in (the bridge LED should be on)?\n"
-                 "  - Is the SensorBridge driver installed? It comes with SEK-ControlCenter.")
     if len(ports) > 1:
         sys.exit(f"More than one SensorBridge found ({', '.join(ports)}). Pick one with --port.")
-    return ports[0]
+    if ports:
+        return ports[0], "bridge"
+    cables = scc1_cable.find_ports()
+    if len(cables) > 1:
+        sys.exit(f"More than one Sensirion flow cable found ({', '.join(cables)}). Pick one with --port.")
+    if cables:
+        return cables[0], "cable"
+    sys.exit("SensorBridge not found (and no Sensirion RS485-USB flow cable either).\n"
+             "  - Is its USB cable plugged in (the bridge LED should be on)?\n"
+             "  - Is the SensorBridge driver installed? It comes with SEK-ControlCenter.")
+
+
+def port_kind(port):
+    """Kind of a port given with --port."""
+    for p in list_ports.comports():
+        if p.device.upper() == port.upper() and (p.vid, p.pid) == (BRIDGE_VID, BRIDGE_PID):
+            return "bridge"
+    if port.upper() in (c.upper() for c in scc1_cable.find_ports()):
+        return "cable"
+    sys.exit(f"{port} is neither a SensorBridge nor a Sensirion RS485-USB flow cable.")
 
 
 class Bridge:
@@ -110,6 +132,7 @@ class Bridge:
             "sensor_serial": str(serial),
             "flow_unit": self.sfm.flow_unit,
             "gas": "air",
+            "connection": "SEK-SensorBridge",
         }
 
     def read_once(self, seconds):
@@ -210,7 +233,7 @@ def make_outlet(rate, info_props):
     desc = info.desc()
     desc.append_child_value("manufacturer", "Sensirion")
     acq = desc.append_child("acquisition")
-    acq.append_child_value("device", "SFM3019 via SEK-SensorBridge")
+    acq.append_child_value("device", "SFM3019 via " + info_props["connection"])
     acq.append_child_value("i2c_address", f"0x{SFM_ADDRESS:02X}")
     for key, value in info_props.items():
         acq.append_child_value(key, str(value))
@@ -225,7 +248,7 @@ def make_outlet(rate, info_props):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", help="SensorBridge COM port (default: auto-detect)")
+    ap.add_argument("--port", help="SensorBridge or flow cable COM port (default: auto-detect)")
     ap.add_argument("--rate", type=int, default=1000, help="sampling rate in Hz (default 1000, max 1000)")
     ap.add_argument("--duration", type=float, help="stop after this many seconds (default: until Ctrl+C)")
     ap.add_argument("--stop-on-eof", action="store_true", help="also stop when stdin closes (used by physio_app.py)")
@@ -234,14 +257,17 @@ def main():
     if not 1 <= args.rate <= 1000:
         sys.exit("--rate must be between 1 and 1000 Hz (above 1000 the bridge can't keep up reliably)")
 
-    port = args.port or find_port()
-    print(f"Connecting to SensorBridge on {port} ...", flush=True)
-    bridge = Bridge(port)
+    port, kind = (args.port, port_kind(args.port)) if args.port else find_port()
+    if kind == "cable" and 1000 % args.rate:
+        sys.exit("--rate must divide 1000 with the flow cable (1000, 500, 250, 200, 125, 100, ...)")
+    name = "SensorBridge" if kind == "bridge" else "Sensirion flow cable"
+    print(f"Connecting to {name} on {port} ...", flush=True)
+    bridge = Bridge(port) if kind == "bridge" else scc1_cable.Scc1Cable(port)
     try:
         props = bridge.connect()
-        print(f"Bridge: serial {props['bridge_serial']}, {props['bridge_version']}")
-        print(f"Sensor: SFM3019 serial {props['sensor_serial']} on bridge port {props['bridge_port']}, "
-              f"unit {props['flow_unit']}")
+        print(f"{name}: serial {props['bridge_serial']}, {props['bridge_version']}")
+        where = f" on bridge port {props['bridge_port']}" if kind == "bridge" else ""
+        print(f"Sensor: SFM3019 serial {props['sensor_serial']}{where}, unit {props['flow_unit']}")
         if args.list:
             mean, sd, temp = bridge.read_once(1.0)
             print(f"1 s reading: flow {mean:.3f} +/- {sd:.3f} slm, temperature {temp:.1f} degC")
@@ -263,7 +289,7 @@ def main():
         try:
             bridge.run(outlet, args.rate, end)
         except SerialException:
-            sys.exit("Lost the SensorBridge (USB unplugged?). Recording of flow stopped.")
+            sys.exit(f"Lost the {name} (USB unplugged?). Recording of flow stopped.")
         print(f"Stopped: {bridge.n_samples} samples, {bridge.n_gaps} gaps, {bridge.n_dropped} dropped.")
     finally:
         bridge.close()
