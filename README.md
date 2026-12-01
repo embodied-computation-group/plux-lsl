@@ -54,7 +54,7 @@ still does not answer).
 
 **Screen 2: Device check.** One light per device the protocol needs:
 - **Physio Recorder is open**: open it from the desktop if red.
-- **RRST device (USB)** and **Flow sensor SensorBridge (USB)**: plug in the USB cable if red.
+- **RRST device (USB)** and **Flow sensor SensorBridge (USB)**: plug in the USB cable if red. The RRST device goes straight into a USB port on the laptop: through the USB hub or extender it is not found (seen on 2 units, 1 Dec 2026).
 
 Fix a red light, then **Check again**. **Continue** works only when all are green (it is then the blue
 button). If a device is
@@ -505,7 +505,7 @@ full screen (to check the layout of a new set on a large monitor).
 
 ## RA checklist: RRST (with flow sensor)
 
-1. Plug in the **RRST device**, the **SensorBridge** (flow sensor) and switch on the **PLUX hub**.
+1. Plug the **RRST device** straight into the laptop (not the USB hub), plug in the **SensorBridge** (flow sensor) and switch on the **PLUX hub**.
 2. Sensors on the participant (belt, ECG) as above. Mouthpiece and circuit connected, with the
    flow sensor arrow **pointing toward the participant**.
 3. Open **Physio Recorder**, fill in Participant/Session, pick **RRST**.

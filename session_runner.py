@@ -47,7 +47,7 @@ AT_RE = re.compile(r"([+-]?)(\d{1,3})(?:\s*[\u2013-]\s*(\d{1,3}))?\s*min")   # "
 # name -> (shown name, what to do when it is red, USB (VID, PID) or None for the Physio Recorder window)
 DEVICES = {
     "physio_recorder": ("Physio Recorder is open", "Open Physio Recorder from the desktop.", None),
-    "rrst_teensy": ("RRST device (USB)", "Plug the RRST device's USB cable into this laptop.", (0x16C0, 0x0483)),
+    "rrst_teensy": ("RRST device (USB)", "Plug the RRST device's USB cable straight into a USB port on this laptop (not through the hub or extender).", (0x16C0, 0x0483)),
     "sensorbridge": ("Flow sensor SensorBridge (USB)", "Plug the SensorBridge's USB cable into this laptop.",
                      (0x0403, 0x7168)),
 }

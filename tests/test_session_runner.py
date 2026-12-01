@@ -254,7 +254,7 @@ def test_device_check_with_injected_windows_and_ports():
 def test_device_check_failure_is_red_not_a_crash(monkeypatch):
     monkeypatch.setattr(sr, "usb_ports", lambda: (_ for _ in ()).throw(RuntimeError("no serial")))
     r = sr.check_devices(["rrst_teensy"], titles=[])
-    assert r["rrst_teensy"] == (False, "could not check (no serial). Plug the RRST device's USB cable into this laptop.")
+    assert r["rrst_teensy"] == (False, "could not check (no serial). Plug the RRST device's USB cable straight into a USB port on this laptop (not through the hub or extender).")
 
 
 # ---- session state and log

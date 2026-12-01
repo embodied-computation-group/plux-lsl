@@ -170,7 +170,7 @@
       "instructions": "Press Start: RRST opens in MATLAB and records by itself. Press Done when RRST has finished and the Physio Recorder shows PASS.",
       "more": "Subject ID, session and language are passed in (no questions to answer). The recording stops a few seconds after RRST finishes. Done then opens the post-task ratings for the participant (twelve sliders); the next step opens by itself when they close. Problem... or Skip... opens no ratings.",
       "prompts": [
-        "RRST device and SensorBridge plugged in",
+        "RRST device plugged straight into the laptop (not the hub), SensorBridge plugged in",
         "Tube in, wedge parked",
         "Flow sensor arrow points toward the participant",
         "Physio Recorder shows RRST: 1 Check signals, all channels green",
