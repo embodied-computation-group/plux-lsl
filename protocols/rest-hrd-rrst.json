@@ -1,0 +1,77 @@
+{
+  "_note": "Rest (5 min) + body ratings, then HRD and RRST counterbalanced: rule participant_parity = odd participant numbers do HRD first, even ones RRST first. Order, rule, rest length and ratings confirmed by the study lead (17 Dec 2026). The same four-item set post-task-body is rated after the rest, after HRD and after RRST (labels after-rest, after-hrd, after-rrst). Every task gets participant and session from the Session Runner (no dialog to fill in), and so does the Physio Recorder. Instructions: at most two short lines (200 characters); longer explanations go into \"more\". \"variants\" are extra arguments added to a step's command in the Short test and Tutorials only modes and for its tutorial level (\"tutorial\"); see the README. Check on each laptop with: .venv\\Scripts\\python.exe session_runner.py --check rest-hrd-rrst",
+  "name": "Rest, HRD, RRST",
+  "order_status": "Step order and counterbalance rule (participant_parity) confirmed by the study lead, 17 Dec 2026",
+  "log_dir": "logs/session_runner",
+  "devices": ["physio_recorder", "rrst_teensy", "sensorbridge"],
+  "participant_digits_only": true,
+  "language": "english",
+  "counterbalance": {"steps": ["hrd", "rrst"], "rule": "participant_parity"},
+  "steps": [
+    {
+      "id": "rest-vas",
+      "title": "Rest (5 min) + body ratings",
+      "instructions": "Press Start, then Start in the ratings app (5 min fixation cross, then four sliders). Press Done when the Physio Recorder shows PASS.",
+      "more": "The ratings app opens with participant and session filled in. The Physio Recorder starts recording as soon as the app is online, and stops a few seconds after the app closes.",
+      "prompts": [
+        "Hub off the charger and switched on",
+        "Belt (port 1) and ECG electrodes (port 2) on the participant",
+        "Physio Recorder: 1 Check signals, all channels green"
+      ],
+      "launch": {
+        "command": ["C:\\cannabodies\\plux-lsl\\.venv\\Scripts\\pythonw.exe", "vas_ratings.py", "--participant", "{participant}", "--session", "{session}", "--set", "post-task-body", "--label", "after-rest", "--rest-seconds", "300"],
+        "cwd": "C:\\cannabodies\\plux-lsl"
+      },
+      "physio": {"recording": "Rest + VAS", "control": "while_running", "wait_for_stream": "VAS"},
+      "variants": {"test": ["--rest-seconds", "10"]}
+    },
+    {
+      "id": "hrd",
+      "title": "HRD (heart rate discrimination)",
+      "instructions": "Press Start: HRD opens and records by itself. Press Done when HRD has finished and the Physio Recorder shows PASS.",
+      "more": "Participant and session are passed in (no dialog). If HRD shows an error box (for example: this participant and session already has a folder), read it, press Problem... and tell the researcher. Done then opens the post-task ratings for the participant (four sliders); the next step opens by itself when they close. Problem... or Skip... opens no ratings.",
+      "prompts": [
+        "Physio Recorder shows HRD: 1 Check signals, all channels green"
+      ],
+      "launch": {
+        "command": ["C:\\cannabodies\\cardioception\\.venv\\Scripts\\pythonw.exe", "hrd_launcher.py", "--participant", "{participant}", "--session", "{session}", "--signal", "plux", "--language", "{language}", "--response", "mouse"],
+        "cwd": "C:\\cannabodies\\cardioception"
+      },
+      "physio": {"recording": "HRD", "control": "task"},
+      "variants": {"test": ["--test-trials", "5"], "tutorial_only": ["--tutorial-only"], "tutorial_full": ["--tutorial", "full"], "tutorial_reminder": ["--tutorial", "reminder"], "tutorial_off": ["--tutorial", "off"], "signal_nonin": ["--signal", "nonin"]},
+      "tutorial": "reminder",
+      "after": {
+        "title": "Post-task ratings",
+        "command": ["C:\\cannabodies\\plux-lsl\\.venv\\Scripts\\pythonw.exe", "vas_ratings.py", "--participant", "{participant}", "--session", "{session}", "--set", "post-task-body", "--label", "after-hrd"],
+        "cwd": "C:\\cannabodies\\plux-lsl",
+        "physio": {"recording": "Post-task ratings HRD", "control": "while_running", "wait_for_stream": "VAS"}
+      }
+    },
+    {
+      "id": "rrst",
+      "title": "RRST (breathing resistance)",
+      "instructions": "Press Start: RRST opens in MATLAB and records by itself. Press Done when RRST has finished and the Physio Recorder shows PASS.",
+      "more": "Subject ID, session and language are passed in (no questions to answer). The recording stops a few seconds after RRST finishes. Done then opens the post-task ratings for the participant (four sliders); the next step opens by itself when they close. Problem... or Skip... opens no ratings.",
+      "prompts": [
+        "RRST device plugged straight into the laptop (not the hub), SensorBridge plugged in",
+        "Tube in, wedge parked",
+        "Flow sensor arrow points toward the participant",
+        "Physio Recorder shows RRST: 1 Check signals, all channels green",
+        "Test breaths (1-2) through the mouthpiece show in the Flow trace"
+      ],
+      "launch": {
+        "command": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:\\cannabodies\\launchers\\Start-RRST.ps1", "-Participant", "{participant}", "-Session", "{session}", "-Language", "e", "-TaskVas", "Off"],
+        "returns": "started"
+      },
+      "physio": {"recording": "RRST", "control": "task"},
+      "variants": {"test": ["-Trials", "4"], "tutorial_only": ["-TutorialOnly"], "tutorial_full": ["-Tutorial", "Full"], "tutorial_reminder": ["-Tutorial", "Reminder"], "tutorial_off": []},
+      "tutorial": "reminder",
+      "after": {
+        "title": "Post-task ratings",
+        "command": ["C:\\cannabodies\\plux-lsl\\.venv\\Scripts\\pythonw.exe", "vas_ratings.py", "--participant", "{participant}", "--session", "{session}", "--set", "post-task-body", "--label", "after-rrst"],
+        "cwd": "C:\\cannabodies\\plux-lsl",
+        "physio": {"recording": "Post-task ratings RRST", "control": "while_running", "wait_for_stream": "VAS"}
+      }
+    }
+  ]
+}

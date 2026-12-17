@@ -1,0 +1,16 @@
+{
+  "_note": "Four body items: the heart, breathing, stomach and palms items of post-task.json, word for word and in the same order (questions and anchors decided by the study lead, 30 Nov 2026). In the rest-hrd-rrst protocol (study lead, 17 Dec 2026) it is rated three times per session, each run with its own label: after the 5-minute rest (--rest-seconds 300 --label after-rest), after HRD (--label after-hrd) and after RRST (--label after-rrst), instead of the twelve-item post-task set. The texts below must read right in all three places. If you add or remove items, also change the number in the instructions.",
+  "title": "Body sensations right now",
+  "instructions": "Please answer four short questions about how your body feels right now. Click on the line to place the marker, adjust it if you like, then click Continue.",
+  "thank_you": "Thank you.",
+  "items": [
+    {"id": "heart", "question": "How strongly do you feel your heartbeat right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "breathing", "question": "How strongly do you feel your breathing right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "stomach", "question": "How strongly do you feel sensations in your stomach right now?",
+     "left_anchor": "Not at all", "right_anchor": "Extremely"},
+    {"id": "palms", "question": "My palms feel clammy.",
+     "left_anchor": "Not at all", "right_anchor": "Very much so"}
+  ]
+}
